@@ -143,3 +143,22 @@ After round 2 of the design review (2026-11-27):
   replaces it. The Model hint no longer names a provider's model.
 - The setup banner can be dismissed with ✕. Banner and notice are centred
   like the strip and dock, at most as wide.
+
+After round 3 of the design review (2026-11-27):
+
+- **One rule for the keyboard**: when the control that has it greys out or
+  hides, the keyboard goes to the draft (or to the Suggestions button when the
+  panel has replaced the draft), never to the next control in line.
+- Escape in the shortcut field leaves Settings, as everywhere else; it is never
+  captured as the shortcut. Test no longer greys out while testing.
+- Alt+Up and Alt+Down move lines only in the draft; elsewhere they open lists.
+- Revert and the versions button are always in the dock, greyed until a
+  Clean up, so nothing moves when the first version appears.
+- Suggestions are plain rows with a hairline between them; only ✕ acts (Frank).
+  The purpose box and its menu stay as they are (Frank).
+- "Clean up done" appears only when a Clean up made a version; a cancelled one
+  says nothing. Notices clear when the next take or Clean up starts.
+- Starting a take with the panel in place of the draft brings the draft back.
+- The ☰ menu opens leftwards, into the window.
+- Words: "ON THIS PC" while transcribing; "the speech model", not "Bark";
+  "This draft is kept in Drafts", shown for 10 s.

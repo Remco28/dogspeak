@@ -6,7 +6,7 @@ the arrows here are painted by hand, centred, in the text colour.
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton)
+    QComboBox, QLabel, QMenu, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton)
 
 from . import paths
 from . import qt_design as d
@@ -122,6 +122,17 @@ class ElidedLabel(QLabel):
         shown = self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(0, self.width()))
         if shown != self.text():
             self.setText(shown)
+
+
+class RightAlignedMenu(QMenu):
+    """A menu whose right edge lines up with its button's, so it opens into the window."""
+    anchor = None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.anchor is not None:
+            right = self.anchor.mapToGlobal(self.anchor.rect().bottomRight())
+            self.move(right.x() - self.width() + 1, self.y())
 
 
 def logo_pixmap(size):

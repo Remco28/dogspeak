@@ -318,7 +318,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertNotEqual(c.draft.id, kept)
         self.assertEqual(w.editor.text(), '')
         self.assertEqual(w.title_entry.text(), '', 'a fresh, untitled draft')
-        self.assertEqual(w.notice_text.text(), 'Copied. The note is kept in Drafts.')
+        self.assertEqual(w.notice_text.text(), 'Copied. This draft is kept in Drafts.')
         self.assertFalse(w.actions_by_name['copy-clear'].isEnabled(), 'nothing left to clear')
         note = self.store.get_draft(kept)
         self.assertEqual((note.title, note.content), ('Login bug', 'line one\nline two'))
@@ -425,6 +425,10 @@ class QtWindowTests(unittest.TestCase):
                         'before setup, pressing Clean up explains the setup')
         self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
         w._update_clear_actions()
+        self.assertTrue(w.cleanup_view.clean_button.isEnabled(), 'no key yet: still explains')
+        self.keyring.set('https://api.anthropic.com', 'sk-test')
+        w.cleanup_view.key_checked_for = None
+        w._update_clear_actions()
         self.assertFalse(w.cleanup_view.clean_button.isEnabled())
         w.editor.setPlainText('Some words')
         self.assertTrue(w.copy_all_button.isEnabled())
@@ -490,6 +494,56 @@ class QtWindowTests(unittest.TestCase):
                 view.panel_button.click()
                 with self.subTest(width=width):
                     self.assertEqual(view.panel_button.isChecked(), not view.panel.isHidden())
+
+    def test_a_button_that_greys_out_hands_the_keyboard_to_the_draft(self):
+        """The one rule (design review round 3): never to the next box, such as Purpose."""
+        w = self.window
+        w.show()
+        w.activateWindow()
+        self.ready()
+        w.record_button.setFocus()
+        QApplication.processEvents()
+        w.record_button.setEnabled(False)
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertIs(w.focusWidget(), w.editor)
+        w.record_button.setEnabled(True)
+
+    def test_escape_in_the_shortcut_field_leaves_settings_and_keeps_the_shortcut(self):
+        dialog = self.window.show_settings()
+        dialog.shortcut.setFocus()
+        QApplication.processEvents()
+        QApplication.sendEvent(dialog.shortcut, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        QApplication.processEvents()
+        self.assertEqual(dialog.shortcut.keySequence().toString(), 'Ctrl+Alt+R')
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(self.hotkeys.shortcut, 'Ctrl+Alt+R')
+
+    def test_a_cancelled_clean_up_does_not_say_done(self):
+        view = self.window.cleanup_view
+        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+        self.keyring.set('https://api.anthropic.com', 'sk-test')
+        self.window.editor.setPlainText('um some words')
+        self.window._changed()
+        self.cleanup.spawn = lambda fn: None  # the request never returns
+        self.assertTrue(self.cleanup.start())
+        self.cleanup.cancel()
+        self.assertNotIn('Clean up done', self.window.notice_text.text() if not
+                         self.window.notice.isHidden() else '')
+        self.assertTrue(view.version_menu.isVisibleTo(self.window) or view.compact)
+
+    def test_the_status_links_to_settings_only_when_it_says_ready(self):
+        self.ready()
+        self.assertTrue(self.window.status_label.property('link'))
+        self.controller.message = 'No speech detected'
+        self.window.render_status()
+        self.assertFalse(self.window.status_label.property('link'))
+
+    def test_alt_down_moves_lines_only_in_the_draft(self):
+        action = self.window.actions_by_name['move-line-down']
+        self.assertEqual(action.shortcutContext(), Qt.WidgetShortcut)
+        self.assertIn(action, self.window.editor.actions())
+        self.assertNotIn(action, self.window.actions())
 
     def test_undo_and_redo_are_in_the_main_menu(self):
         names = [a.text() for a in self.window.menu_button.menu().actions()]

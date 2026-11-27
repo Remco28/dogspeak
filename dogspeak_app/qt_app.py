@@ -32,7 +32,7 @@ from . import hotkeys, paths
 from . import qt_design as d
 from .controller import Controller, background
 from .qt_cleanup import PANEL_HINT, PANEL_HINT_SWAPPED, CleanupView, SettingsDialog
-from .qt_controls import ChevronCombo, ElidedLabel
+from .qt_controls import ChevronCombo, ElidedLabel, RightAlignedMenu
 from .qt_editor import DraftEditor, to_qt
 from .qt_overlay import Pill
 from .ui_values import (
@@ -267,6 +267,7 @@ class ScratchpadWindow(QMainWindow):
         c.focused = lambda: self.isVisible() and self.isActiveWindow()
         c.on_transcript = self._copy_transcript
         QApplication.instance().installEventFilter(self)
+        QApplication.instance().focusChanged.connect(self._focus_fell)
 
         self.pill = Pill()
         self._pill_shown = self._pill_keys = None
@@ -296,6 +297,24 @@ class ScratchpadWindow(QMainWindow):
                 sources = []
             c.dispatch(self._set_sources, sources)
         c.spawn(discover)
+
+    def _focus_fell(self, old, new):
+        """One rule for the keyboard: when the control that has it greys out or hides,
+        Qt hands it to the next control in line, often the title, where the next key
+        would do damage. Send it to the draft instead (or, when the Suggestions panel
+        has replaced the draft, to the Suggestions button)."""
+        if old is None or self.closing:
+            return
+        try:
+            if old.window() is not self or (new is not None and new.window() is not self):
+                return
+            fell = not old.isEnabled() or old.isHidden() or not old.isVisibleTo(self)
+        except RuntimeError:  # the control itself was deleted
+            fell = True
+        if not fell or new is self.editor:
+            return
+        target = self.editor if not self.stage.isHidden() else self.cleanup_view.panel_button
+        QTimer.singleShot(0, target.setFocus)
 
     # Building
     @staticmethod
@@ -346,6 +365,12 @@ class ScratchpadWindow(QMainWindow):
             action.triggered.connect(lambda _=False, slot=slot: self.perform(slot))
             self.addAction(action)
             self.actions_by_name[name] = action
+        for name in ('move-line-up', 'move-line-down'):
+            # Alt+Up and Alt+Down belong to the draft; elsewhere they open lists.
+            action = self.actions_by_name[name]
+            self.removeAction(action)
+            action.setShortcutContext(Qt.WidgetShortcut)
+            self.editor.addAction(action)
 
     def _tool(self, text, tooltip, action=None, slot=None, flat=False):
         button = QToolButton()
@@ -398,7 +423,7 @@ class ScratchpadWindow(QMainWindow):
 
         row.addWidget(self.cleanup_view.panel_button)
 
-        menu = QMenu(self)
+        menu = RightAlignedMenu(self)
         for name in ('new-draft', 'open-draft'):
             menu.addAction(self.actions_by_name[name])
         menu.addSeparator()
@@ -423,6 +448,7 @@ class ScratchpadWindow(QMainWindow):
         self.menu_button.setCursor(Qt.PointingHandCursor)
         self.menu_button.setPopupMode(QToolButton.InstantPopup)
         self.menu_button.setMenu(menu)
+        menu.anchor = self.menu_button
         row.addWidget(self.menu_button)
         return header
 
@@ -528,6 +554,9 @@ class ScratchpadWindow(QMainWindow):
         self.copy_clear_button.clicked.connect(lambda: self.actions_by_name['copy-clear'].trigger())
 
         self.copy_all_button = self._tool('Copy all', 'Copy the whole draft (Ctrl+Shift+C)', 'copy-all')
+        height = self.cleanup_view.clean_button.sizeHint().height()
+        for control in (self.record_button, self.copy_clear_button, self.copy_all_button):
+            control.setFixedHeight(height)
 
         self.dock_vbox.addWidget(self.dock_row1_widget)
         self.dock_vbox.addWidget(self.dock_row2_widget)
@@ -563,6 +592,7 @@ class ScratchpadWindow(QMainWindow):
         narrow_header = total_w < d.HEADER_COMPACT
         narrow_dock = True  # one row never fits within the dock's maximum width
         view.compact = stage_w < d.DOCK_COMPACT
+        view.purpose.setPlaceholderText('Purpose' if view.compact else 'Purpose (optional)')
         state = (narrow_header, narrow_dock, show_panel, show_stage, panel_width, view.compact)
         view.panel_button.setChecked(show_panel)  # a click toggles it even when nothing moves
         if state == self._narrow:
@@ -610,6 +640,7 @@ class ScratchpadWindow(QMainWindow):
             self.cleanup_view.bar.show()
         self.dock.updateGeometry()
         self.dock.adjustSize()
+        self._set_tab_order()  # rebuilding the dock rows reorders Tab
 
     @staticmethod
     def panel_width(total_w):
@@ -661,12 +692,17 @@ class ScratchpadWindow(QMainWindow):
         self.notice_button.setCursor(Qt.PointingHandCursor)
         self.notice_button.clicked.connect(self._notice_clicked)
         row.addWidget(self.notice_button)
+        # One height, with or without its button.
+        self.notice_button.ensurePolished()
+        self.notice.setMinimumHeight(self.notice_button.sizeHint().height() + 2 * d.SPACE_XS
+                                     + 2 * d.SPACE_S)
         self.notice.hide()
         self._notice_action = None
         self.notice_timer.timeout.connect(self.dismiss_notice)
         return self.notice
 
-    def show_notice(self, text, button=None, action=None):
+    def show_notice(self, text, button=None, action=None, seconds=FEEDBACK_SECONDS):
+        self.notice_timer.setInterval(seconds * 1000)
         self.notice_text.setText(text)
         self.notice_button.setVisible(button is not None)
         if button:
@@ -915,7 +951,7 @@ class ScratchpadWindow(QMainWindow):
             meter_fraction = min(1.0, elapsed / MAX_RECORDING_SECONDS)
             self._set_hero_tone(tone, lamp, tone)
         elif c.state == 'transcribing':
-            self._set_hero_tone('transcribing', 'LOCAL CPU', 'transcribing')
+            self._set_hero_tone('transcribing', 'ON THIS PC', 'transcribing')
             timer_text = format_duration(elapsed_int)
             hint = 'Esc drops'
             meter_mode = 'transcribing'
@@ -937,7 +973,7 @@ class ScratchpadWindow(QMainWindow):
         elif c.state == 'loading':
             self._set_hero_tone('loading', 'WARMING UP', 'loading')
             timer_text = format_duration(elapsed_int)
-            hint = 'You can type while Bark loads'
+            hint = 'You can type while the speech model loads'
             meter_mode = 'loading'
         elif c.state == 'error':
             self._set_hero_tone('error', 'ERROR', 'error')
@@ -954,7 +990,8 @@ class ScratchpadWindow(QMainWindow):
         self.timer_label.setText(timer_text)
         self.hero_hint.setText(hint)
         self.hero_hint.setVisible(bool(hint) and self._stage_width >= d.NARROW_BREAKPOINT)
-        ready = c.state == 'ready' and not recording and not cleanup.busy
+        ready = (c.state == 'ready' and not recording and not cleanup.busy
+                 and message.startswith('Ready'))  # not "No speech detected" and the like
         if self.status_label.property('link') != ready:
             self.status_label.setProperty('link', ready)
             self.status_label.setCursor(Qt.PointingHandCursor if ready else Qt.ArrowCursor)
@@ -983,6 +1020,8 @@ class ScratchpadWindow(QMainWindow):
         self.controller.flush()
         self.show_window()
         self.drafts_dialog = DraftsDialog(self)
+        self.drafts_dialog.rejected.connect(
+            lambda: (QApplication.focusWidget() or self.open_button).setFocus())
         self.drafts_dialog.open()
         return self.drafts_dialog
 
@@ -1088,8 +1127,8 @@ class ScratchpadWindow(QMainWindow):
             if not empty.content and empty.title == UNTITLED:
                 c.delete_draft(fresh)
             self.editor.setFocus()
-        self.show_notice('Copied. The note is kept in Drafts.', 'Undo',
-                         lambda: self.perform(back))
+        self.show_notice('Copied. This draft is kept in Drafts.', 'Undo',
+                         lambda: self.perform(back), seconds=10)
         self._update_clear_actions()
         return True
 
@@ -1129,7 +1168,7 @@ class ScratchpadWindow(QMainWindow):
             self.tape_meter.setGeometry(d.SPACE_M, strip.height() - d.METER_HEIGHT - 3,
                                         strip.width() - 2 * d.SPACE_M, d.METER_HEIGHT)
         if (watched is self.status_label and event.type() == QEvent.Type.MouseButtonRelease
-                and self.status_label.property('link')):
+                and event.button() == Qt.LeftButton and self.status_label.property('link')):
             self.show_settings().shortcut.setFocus()
             return True
         if (event.type() == event.Type.KeyPress and isinstance(watched, QWidget)
@@ -1146,6 +1185,9 @@ class ScratchpadWindow(QMainWindow):
     def toggle_recording(self):
         c = self.controller
         if c.toggle_recording():
+            if c.recording and self.panel_swapped:
+                self.panel_swapped = False  # you are speaking into the draft: show it
+                self._apply_responsive_layout()
             return True
         # A refused global shortcut must say why; the editor may be hidden.
         if not self.isActiveWindow():
@@ -1192,6 +1234,8 @@ class ScratchpadWindow(QMainWindow):
             return
         busy = bool(c.recording or (c.state == 'transcribing' and (c.pending or c.recording_job)))
         if busy:
+            if not self._job_seen and self._notice_action is None:
+                self.dismiss_notice()  # an old "cancelled" must not sit under ON AIR
             self._job_seen = True
         elif self._job_seen:
             self._job_seen = False

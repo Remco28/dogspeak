@@ -146,6 +146,7 @@ class CleanupView:
         outer.setSpacing(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFocusPolicy(Qt.NoFocus)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
@@ -197,8 +198,20 @@ class CleanupView:
     def can_press(self):
         """Clean up needs text, except before setup: then pressing it explains the setup."""
         config = self.cleanup.config()
-        set_up = bool(config['base_url'] and config['model'])
+        set_up = bool(config['base_url'] and config['model']) and self._has_key(config['base_url'])
         return self.cleanup.can_start() and (bool(self.window.editor.text()) or not set_up)
+
+    def _has_key(self, url):
+        """Whether the provider's key is saved. Read once per address, not per keystroke;
+        Settings forgets the answer when it closes."""
+        if getattr(self, 'key_checked_for', None) != url:
+            try:
+                self.key_saved = (bool(self.cleanup.credentials.get(url))
+                                  or not self.cleanup.needs_key(url))
+            except Exception:
+                self.key_saved = False
+            self.key_checked_for = url
+        return self.key_saved
 
     # Purpose
     def _purpose_changed(self, text):
@@ -293,16 +306,22 @@ class CleanupView:
         has_versions = bool(versions)
         self.version_menu.setText(
             f'Version {current + 1} of {len(versions)}' if has_versions else 'No versions yet')
-        self.revert_button.setVisible(has_versions and not self.compact)
-        self.version_menu.setVisible(has_versions)
+        # Always there (greyed until a Clean up), so nothing in the row moves.
+        self.revert_button.setVisible(not self.compact)
+        self.version_menu.setVisible(True)
         self.revert_button.setEnabled(bool(current) and not busy_here)
         self.version_menu.setEnabled(has_versions and not busy_here)
         window.set_locked(busy_here)
         version_id, suggestions = cleanup.suggestions()
-        finished = getattr(self, 'was_busy', False) and not cleanup.busy and not cleanup.problem
-        self.was_busy = bool(cleanup.busy)
-        if finished and suggestions:
-            window.show_notice('Clean up done. Its suggestions replace the earlier ones.')
+        count = len(versions)
+        finished = (getattr(self, 'was_busy', False) and not cleanup.busy and not cleanup.problem
+                    and count > getattr(self, 'version_count', count))
+        if cleanup.busy and not getattr(self, 'was_busy', False) and window._notice_action is None:
+            window.dismiss_notice()
+        self.was_busy, self.version_count = bool(cleanup.busy), count
+        if finished:
+            window.show_notice('Clean up done. Its suggestions replace the earlier ones.'
+                               if suggestions else 'Clean up done.')
         while self.suggestion_list.count():
             item = self.suggestion_list.takeAt(0)
             if item.widget():
@@ -404,6 +423,10 @@ class SettingsDialog(QDialog):
         shortcut = QFormLayout(shortcut_group)
         current = cleanup.store.get_setting('hotkey', hotkeys.DEFAULT) or hotkeys.DEFAULT
         self.shortcut = QKeySequenceEdit(QKeySequence(current))
+        self.shortcut_before = self.shortcut.keySequence()
+        self.shortcut.installEventFilter(self)
+        for child in self.shortcut.findChildren(QLineEdit):
+            child.installEventFilter(self)
         self.shortcut.setMaximumSequenceLength(1)
         self.shortcut.setClearButtonEnabled(True)
         reset = QPushButton('Default')
@@ -475,6 +498,18 @@ class SettingsDialog(QDialog):
             self.model_suggested = True  # typing replaces it (see eventFilter)
 
     def eventFilter(self, watched, event):
+        field = getattr(self, 'shortcut', None)
+        on_shortcut = field is not None and (watched is field or watched.parent() is field)
+        if on_shortcut and event.type() == QEvent.Type.FocusIn:
+            self.shortcut_before = self.shortcut.keySequence()
+        if (on_shortcut and event.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride)
+                and event.key() == Qt.Key_Escape and not event.modifiers()):
+            # Escape leaves, as everywhere else; it is never captured as the shortcut.
+            if event.type() == QEvent.Type.KeyPress:
+                self.shortcut.setKeySequence(self.shortcut_before)
+                self.close()
+            event.accept()
+            return True
         if (watched is self.model and event.type() == QEvent.Type.FocusIn
                 and getattr(self, 'model_suggested', False)):
             QTimer.singleShot(0, self.model.selectAll)
@@ -510,7 +545,8 @@ class SettingsDialog(QDialog):
         except Exception as exc:
             self._done(f'Could not save the key: {exc}', False)
             return
-        self.test_button.setEnabled(False)
+        if self.test_button.text() != 'Test':
+            return  # already testing; the button stays enabled so it keeps the keyboard
         self.test_button.setText('Testing…')
         url, key, name = self.address.text().strip(), self.key.text().strip(), self.model.text()
 
@@ -526,7 +562,6 @@ class SettingsDialog(QDialog):
         self.cleanup.spawn(work)
 
     def _done(self, message, ok):
-        self.test_button.setEnabled(True)
         self.test_button.setText('Test')
         self.test_result.setText(message)
         pal = d.palette(d.is_dark(self))
@@ -546,4 +581,5 @@ class SettingsDialog(QDialog):
             self.shortcut_note.setStyleSheet(f"color: {pal['danger']};")
             self.shortcut.setFocus()
             return  # stay open so the person can pick another shortcut
+        self.main.cleanup_view.key_checked_for = None  # the key may have changed
         super().done(result)

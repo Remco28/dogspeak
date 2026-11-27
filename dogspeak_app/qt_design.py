@@ -332,8 +332,12 @@ def stylesheet(dark=False):
         background: {'#3A3833' if not dark else '#D6D3CA'};
         border-color: {'#3A3833' if not dark else '#D6D3CA'};
     }}
-    QPushButton#cleanBtn:focus, QToolButton#suggestionsToggle:checked:focus {{
+    QPushButton#cleanBtn:focus {{
         border: 2px solid {p['ink']};
+        padding: 3px 9px;
+    }}
+    QToolButton#suggestionsToggle:checked:focus {{
+        border: 2px solid {p['ext']};
         padding: 3px 9px;
     }}
     QPushButton#copyClearBtn:focus {{
@@ -394,7 +398,7 @@ def stylesheet(dark=False):
     }}
     QFrame#suggestion {{
         border: none;
-        border-left: 3px solid {p['ext']};
+        border-bottom: 1px solid {p['border']};
         background: transparent;
     }}
 
