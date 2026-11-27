@@ -1,0 +1,49 @@
+You audit the fixes made after round 2 of a design review of Dogspeak's Windows window (a dictation scratchpad). You get last round's fixes and nothing else. You check each fix in the running window, not only in the code.
+
+Materials:
+- /home/frank/.cache/dogspeak-review/r3/fix-auditor/materials/round2-fixes.diff: the whole change.
+- /home/frank/.cache/dogspeak-review/r3/fix-auditor: a copy of the app. You drive its window with a tool and look at screenshots:
+
+    XDG_CACHE_HOME=/tmp/cache /home/frank/.cache/dogspeak-review/r3/fix-auditor/.venv/bin/python /home/frank/.cache/dogspeak-review/r3/fix-auditor/materials/drive.py /home/frank/.cache/dogspeak-review/r3/fix-auditor/shots/<run-name> "<steps separated by semicolons>"
+
+  Each run starts the app fresh, does the steps, saves screenshots, and quits (5 to 15 s). Steps:
+
+  Speech, microphone and the Clean up model are stand-ins. Fonts are Linux fonts and windows have no title bars; both are deliberate.
+
+The fixes, each with what it was meant to do:
+1. Undo and Redo in ☰ are off while Clean up runs, and when there is nothing to undo or redo.
+2. On an empty draft before Clean up is set up, Clean up can still be pressed and explains the setup.
+3. The Suggestions button and the panel always agree, at every window width (try 740, 700, 683, 640, 500).
+4. The status strip shows "Enter stops · Esc cancels" while recording (and the transcribing hint) whenever the draft area is at least 720 px wide.
+5. With Dogspeak in front, "No speech detected. Nothing was added." and "Recording cancelled." appear in the notice bar.
+6. The microphone list ends a long name in "…", its tooltip names the full choice, and below 600 px window width it shows only its glyph.
+7. Clean up, Copy & Clear, the pressed-in Suggestions button and the suggestion ✕ show a keyboard focus mark.
+8. Tab goes top to bottom: title, New, Drafts, microphone, Suggestions, ☰, draft, Record, Copy & Clear, Copy all, purpose, its menu, Clean up, Revert, versions, Hide.
+9. Clicking "Ready · Ctrl+Alt+R" in the status strip opens Settings with the shortcut field focused.
+10. Dismissing a suggestion does not move the keyboard to the title.
+11. The title field's hint reads "Draft title".
+12. The status strip has one height in every state, with equal padding above and below its text.
+13. Clean up keeps its width while it runs ("Cleaning up…"); the dock's controls share one height.
+14. Disabled menu items look disabled (☰ on an empty draft; the versions menu's header).
+15. The moving bar is amber while transcribing.
+16. Settings: the Model hint names no provider's model; a model filled in by choosing a provider is selected when you click into it, so typing replaces it.
+17. A "Saved" pill from dictating into another app goes away when you come back to Dogspeak (step `back`).
+18. Copy & Clear's tooltip says it starts a new draft and keeps this one in Drafts.
+19. The setup banner and notices are centred like the strip and dock, at most as wide, in a wide window.
+20. The setup banner has a ✕ that dismisses it.
+21. Hovering Copy & Clear no longer makes it look disabled.
+22. Line numbers sit on the baseline of their line.
+23. The delete confirmation names the draft in its text.
+24. A chosen purpose shows its start, not its tail.
+25. Settings says how to change the shortcut.
+26. With the window narrow and the Suggestions panel in place of the draft, Enter in the title does not type into the hidden draft.
+27. At 440 px the top bar keeps Drafts (New moves into ☰).
+28. A finished Clean up says its suggestions replace the earlier ones.
+29. With the panel in place of the draft, its caption says how to get back to the draft.
+30. The dock always has two rows, at every width.
+
+For each fix answer GONE (the problem is gone), STILL THERE, or REPLACED BY A NEW PROBLEM, with the screenshot or the line of the diff that shows it.
+
+Then: Did any of these changes make the window worse in a way the change did not intend? Is any change applied in one place and missed in another (another size, another state, the other theme with `theme dark`, a menu as well as a button)? For each problem, say whether the fix made it or it was there before.
+
+Do not hunt for problems to fill space. "Nothing wrong" is a real and useful answer. Print your report as your reply; write no report file. Keep any command under two minutes. If something fails or time runs short, report what you have and what you could not check.

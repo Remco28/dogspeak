@@ -16,7 +16,8 @@ leaves the computer and nothing needs a model. Steps, one per line (# starts a c
     hover X Y            point at X,Y; a tooltip, if any, appears in the next shot
     type TEXT            type TEXT where the keyboard focus is
     key KEYS             press keys, for example: Enter, Escape, Tab, ctrl+n, ctrl+shift+x, alt+down
-    hotkey               press Dogspeak's global shortcut (Ctrl+Alt+R), wherever you are
+    hotkey               press Dogspeak's recording shortcut, wherever you are (also: key with the
+                         shortcut as set, for example key ctrl+alt+r)
     away                 switch to another app; Dogspeak's window stays open behind it
     back                 click back into Dogspeak's window
     clipboard            print what Ctrl+V would paste in another app right now
@@ -117,7 +118,13 @@ class Hotkeys:
         self.session = ()
 
     def set_shortcut(self, text, callback):
-        self.callback = callback
+        from dogspeak_app import hotkeys
+        try:
+            hotkeys.parse(text)  # refuses what Windows' RegisterHotKey would
+        except ValueError as exc:
+            return str(exc)
+        self.text, self.callback = text, callback
+        return None
 
     def set_session_keys(self, keys, callback):
         self.session, self.session_callback = tuple(keys), callback
@@ -300,7 +307,11 @@ class Driver:
             QTest.keyClicks(target, ' '.join(args))
         elif verb == 'key':
             key, modifier = pressed_keys(args[0])
-            QTest.keyClick(self.key_target(), key, modifier)
+            shortcut = getattr(self.hotkeys, 'text', None)
+            if shortcut and self.hotkeys.callback and pressed_keys(shortcut.replace(' ', '')) == (key, modifier):
+                self.hotkeys.callback()  # Windows hands the global shortcut to Dogspeak first
+            else:
+                QTest.keyClick(self.key_target(), key, modifier)
         elif verb == 'hotkey':
             if self.hotkeys and self.hotkeys.callback:
                 self.hotkeys.callback()
@@ -378,6 +389,10 @@ class Driver:
         if target is None:
             return
         if verb == 'click' and self.pick_from_list(x, y):
+            return
+        modal = QApplication.activeModalWidget()
+        if modal is not None and target is not None and target.window() is not modal:
+            print('   (an open dialog blocks clicks outside it)', flush=True)
             return
         button = Qt.RightButton if verb == 'rightclick' else Qt.LeftButton
         if verb == 'doubleclick':
