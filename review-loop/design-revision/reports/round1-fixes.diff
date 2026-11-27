@@ -1,0 +1,788 @@
+diff --git a/docs/DESIGN.md b/docs/DESIGN.md
+index fbc3a67..fdd0cf9 100644
+--- a/docs/DESIGN.md
++++ b/docs/DESIGN.md
+@@ -85,3 +85,37 @@ Frank's notes on 0.4.0 (2026-11-27), applied to the Windows window only for now:
+ - **A window too narrow for the draft and the Suggestions panel side by side**
+   hides the panel. The Suggestions button then swaps the panel with the draft,
+   without changing the saved choice.
++
++After round 1 of the design review (2026-11-27), Windows window only; Frank's
++choices are marked (Frank):
++
++- **Copy & Clear starts a new draft** (Frank). It copies, checks the clipboard,
++  keeps the note in Drafts as it is, and opens a fresh untitled draft. The
++  notice's Undo goes back to the note and removes the fresh draft if it is
++  still empty. The menu's plain **Clear** still empties the draft in place.
++  GTK still empties in place; bring it in line when the Linux window gets
++  this revision.
++- **Dictating into another app also adds the text to the draft** (Frank), and
++  the pill says so: "Copied · paste with Ctrl+V · also in the draft".
++- **The pill shows only while Dogspeak is not the window in front** (Frank);
++  in front, the status strip says the same thing.
++- **Transcribing is amber** in the strip and the pill (Frank); green stays for
++  "saved".
++- **Tab leaves the draft** for the next control; Ctrl+Tab types a tab (Frank).
++- **Half a laptop screen keeps the draft and a narrower Suggestions panel**
++  (`PANEL_NARROW`, Frank). Below that the panel swaps with the draft.
++- A new draft's title field is empty with "Untitled" as its hint, so typing
++  a title replaces nothing. Enter in the title goes to the draft.
++- Undo and Redo are in the ☰ menu with their shortcuts.
++- The dock uses two rows below a stage width of `DOCK_ONE_ROW`; below
++  `DOCK_COMPACT` Revert moves into the versions menu, which always offers
++  "Revert to the previous version". The revert button says "Revert".
++- The status strip keeps the meter's space when idle, so it never changes
++  height; Record and Stop are the same width. Idle it reads "Up to 1:55 per take".
++- Suggestions are notes with an accent rule on the left, not white cards, so
++  they do not look like buttons; only their ✕ acts.
++- The setup banner and the Copied notice are inset, rounded, outlined cards
++  aligned with the status strip and the dock.
++- Every button shows keyboard focus with an accent border.
++- An empty draft greys out Copy all and Clean up as well as Copy & Clear.
++- Settings says "Changes are saved when you close Settings." beside Close.
+diff --git a/dogspeak_app/qt_app.py b/dogspeak_app/qt_app.py
+index d750022..d127dd1 100644
+--- a/dogspeak_app/qt_app.py
++++ b/dogspeak_app/qt_app.py
+@@ -18,7 +18,7 @@ import sys
+ import time
+ from pathlib import Path
+ 
+-from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, Signal
++from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
+ from PySide6.QtGui import (
+     QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter,
+     QTextCursor, QTextDocument)
+@@ -32,7 +32,7 @@ from . import hotkeys, paths
+ from . import qt_design as d
+ from .controller import Controller, background
+ from .qt_cleanup import CleanupView, SettingsDialog
+-from .qt_controls import ChevronCombo
++from .qt_controls import ChevronCombo, ElidedLabel
+ from .qt_editor import DraftEditor, to_qt
+ from .qt_overlay import Pill
+ from .ui_values import (
+@@ -48,6 +48,7 @@ APP_ID = 'io.github.Remco28.Dogspeak'
+ APP_MUTEX = 'io.github.Remco28.Dogspeak.Running'
+ log = logging.getLogger('dogspeak')
+ IN_WINDOW_SHORTCUT = 'Ctrl+Shift+R'
++UNTITLED = 'Untitled'  # a new draft's stored title; shown as the field's placeholder
+ AUDIO_FILTER = 'Audio files (*.wav *.flac *.ogg *.mp3);;All files (*)'
+ 
+ 
+@@ -73,15 +74,13 @@ class TapeMeter(QWidget):
+         self.setFixedHeight(d.METER_HEIGHT)
+         self.mode = 'hidden'
+         self.fraction = 0.0
+-        self.phase = 0.0
+-        self.hide()
++        self.phase = 0.0  # always takes its space, so the strip never changes height
+ 
+     def set_state(self, mode, fraction=None, phase=0.0):
+         self.mode = mode
+         if fraction is not None:
+             self.fraction = max(0.0, min(1.0, float(fraction)))
+         self.phase = phase % 1.0
+-        self.setVisible(mode != 'hidden')
+         self.update()
+ 
+     def paintEvent(self, _event):
+@@ -157,6 +156,7 @@ class DraftsDialog(QDialog):
+         self.rows = QListWidget()
+         self.rows.setAccessibleName('Drafts')
+         self.rows.setSpacing(2)
++        self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+         self.rows.itemActivated.connect(self._open)
+         self.rows.itemClicked.connect(self._open)
+         layout.addWidget(self.rows)
+@@ -171,26 +171,23 @@ class DraftsDialog(QDialog):
+         line.setContentsMargins(d.SPACE_S, d.SPACE_S, d.SPACE_XS, d.SPACE_S)
+         text = QVBoxLayout()
+         text.setSpacing(2)
+-        title = QLabel(draft.title or 'Untitled')
+-        title.setTextFormat(Qt.PlainText)
++        title = ElidedLabel(draft.title or 'Untitled')
+         bold = title.font()
+         bold.setBold(True)
+         title.setFont(bold)
+-        preview = QLabel(draft.content.replace('\n', ' ')[:100] or 'Empty draft')
+-        preview.setTextFormat(Qt.PlainText)
++        preview = ElidedLabel(' '.join(draft.content.split())[:300] or 'Empty draft')
+         preview.setProperty('muted', True)
+         text.addWidget(title)
+         text.addWidget(preview)
+         line.addLayout(text, 1)
+         delete = QToolButton()
+-        delete.setObjectName('flatBtn')
+         delete.setText('Delete')
+         delete.setToolTip('Delete draft')
+         delete.setAccessibleName(f'Delete {draft.title or "Untitled"}')
+         delete.setCursor(Qt.PointingHandCursor)
+         delete.clicked.connect(lambda _=False, dr=draft, it=item: self.main.confirm_delete(dr, it, self))
+         line.addWidget(delete)
+-        item.setSizeHint(row.sizeHint())
++        item.setSizeHint(QSize(0, row.sizeHint().height()))
+         self.rows.setItemWidget(item, row)
+ 
+     def _open(self, item):
+@@ -222,6 +219,7 @@ class ScratchpadWindow(QMainWindow):
+         self.save_timer.timeout.connect(self._autosave)
+ 
+         self.editor = DraftEditor()
++        self.editor.setTabChangesFocus(True)  # Ctrl+Tab types a tab (DraftEditor)
+         self.cleanup_view = CleanupView(self, cleanup)
+         self._build_actions()
+ 
+@@ -306,6 +304,8 @@ class ScratchpadWindow(QMainWindow):
+             ('toggle-recording', 'Record', self.toggle_recording, IN_WINDOW_SHORTCUT),
+             ('clean-up', 'Clean up', lambda: self.cleanup.start(), 'Ctrl+Shift+L'),
+             ('settings', 'Settings…', self.show_settings, 'Ctrl+,'),
++            ('undo', 'Undo', lambda: self.editor.undo(), 'Ctrl+Z'),
++            ('redo', 'Redo', lambda: self.editor.redo(), 'Ctrl+Y'),
+             ('move-line-up', 'Move line up', lambda: self.editor.move_lines(False), 'Alt+Up'),
+             ('move-line-down', 'Move line down', lambda: self.editor.move_lines(True), 'Alt+Down'),
+             ('import-audio', 'Import audio file…', self.import_audio_dialog, None),
+@@ -339,12 +339,13 @@ class ScratchpadWindow(QMainWindow):
+ 
+         self.title_entry = QLineEdit()
+         self.title_entry.setObjectName('titleEntry')
+-        self.title_entry.setPlaceholderText('Draft title')
++        self.title_entry.setPlaceholderText(UNTITLED)
+         self.title_entry.setToolTip('Draft title')
+         self.title_entry.setAccessibleName('Draft title')
+         self.title_entry.setMinimumWidth(90)
+         self.title_entry.setMaximumWidth(280)
+         self.title_entry.textEdited.connect(lambda _t: self._changed(title=True))
++        self.title_entry.returnPressed.connect(self.editor.setFocus)
+         row.addWidget(self.title_entry, 1)
+ 
+         self.new_button = self._tool('New', 'New draft (Ctrl+N)', 'new-draft')
+@@ -360,7 +361,7 @@ class ScratchpadWindow(QMainWindow):
+         self.microphone.setToolTip('Microphone')
+         self.microphone.setAccessibleName('Microphone')
+         self.microphone.setMinimumWidth(150)
+-        self.microphone.setMaximumWidth(220)
++        self.microphone.setMaximumWidth(260)
+         self.microphone.currentIndexChanged.connect(self._microphone_changed)
+         row.addWidget(self.microphone)
+ 
+@@ -370,6 +371,9 @@ class ScratchpadWindow(QMainWindow):
+         for name in ('new-draft', 'open-draft'):
+             menu.addAction(self.actions_by_name[name])
+         menu.addSeparator()
++        for name in ('undo', 'redo'):
++            menu.addAction(self.actions_by_name[name])
++        menu.addSeparator()
+         for name in ('copy-all', 'copy-clear', 'clear'):
+             menu.addAction(self.actions_by_name[name])
+         menu.addSeparator()
+@@ -440,7 +444,7 @@ class ScratchpadWindow(QMainWindow):
+         vbox.addWidget(self.tape_meter)
+ 
+         outer.addStretch(1)
+-        outer.addWidget(self.hero_strip, 100)
++        outer.addWidget(self.hero_strip, 10000)  # flush with the 12 px edge until its max width
+         outer.addStretch(1)
+         return wrap
+ 
+@@ -475,6 +479,7 @@ class ScratchpadWindow(QMainWindow):
+         self.record_button.setAccessibleName('Record')
+         self.record_button.setCursor(Qt.PointingHandCursor)
+         self.record_button.setMinimumHeight(d.CONTROL_HEIGHT)
++        self.record_button.setMinimumWidth(d.RECORD_WIDTH)  # Record and Stop, same width
+         self.record_button.clicked.connect(lambda: self.perform(self.toggle_recording))
+ 
+         self.dock_div1 = QFrame()
+@@ -489,13 +494,13 @@ class ScratchpadWindow(QMainWindow):
+         self.copy_clear_button.setCursor(Qt.PointingHandCursor)
+         self.copy_clear_button.clicked.connect(lambda: self.actions_by_name['copy-clear'].trigger())
+ 
+-        self.copy_all_button = self._tool('Copy', 'Copy the whole draft (Ctrl+Shift+C)', 'copy-all')
++        self.copy_all_button = self._tool('Copy all', 'Copy the whole draft (Ctrl+Shift+C)', 'copy-all')
+ 
+         self.dock_vbox.addWidget(self.dock_row1_widget)
+         self.dock_vbox.addWidget(self.dock_row2_widget)
+ 
+         outer.addStretch(1)
+-        outer.addWidget(self.dock, 100)
++        outer.addWidget(self.dock, 10000)
+         outer.addStretch(1)
+         return wrap
+ 
+@@ -510,7 +515,9 @@ class ScratchpadWindow(QMainWindow):
+         """Switch cleanly between single-row wide dock and two-row narrow dock."""
+         total_w = self.width() if width is None else width
+         view = self.cleanup_view
+-        room = total_w - d.PANEL_WIDTH >= d.MIN_WINDOW_WIDTH
++        panel_width = (d.PANEL_WIDTH if total_w - d.PANEL_WIDTH >= d.MIN_WINDOW_WIDTH
++                       else d.PANEL_NARROW)
++        room = total_w - panel_width >= d.MIN_WINDOW_WIDTH
+         if room:
+             self.panel_swapped = False
+             show_panel, show_stage = view.panel_wanted, True
+@@ -518,26 +525,29 @@ class ScratchpadWindow(QMainWindow):
+             # No room for both: the panel makes way, and the Suggestions button
+             # swaps it with the draft instead. The saved choice stays as it was.
+             show_panel, show_stage = self.panel_swapped, not self.panel_swapped
+-        panel_w = d.PANEL_WIDTH if show_panel and show_stage else 0
++        panel_w = panel_width if show_panel and show_stage else 0
+         stage_w = total_w - panel_w
+-        narrow_header = total_w < d.NARROW_BREAKPOINT
+-        narrow_dock = stage_w < d.NARROW_BREAKPOINT
+-        state = (narrow_header, narrow_dock, show_panel, show_stage)
++        narrow_header = total_w < d.HEADER_COMPACT
++        narrow_dock = stage_w < d.DOCK_ONE_ROW
++        view.compact = stage_w < d.DOCK_COMPACT
++        state = (narrow_header, narrow_dock, show_panel, show_stage, panel_width, view.compact)
+         if state == self._narrow:
+             return
+         self._narrow = state
+         view.panel.setVisible(show_panel)
+         view.panel_button.setChecked(show_panel)
++        view.revert_button.setVisible(not self.controller.closed and not view.compact
++                                      and bool(view.cleanup.versions()))
+         self.stage.setVisible(show_stage)
+         if show_stage:
+-            view.panel.setFixedWidth(d.PANEL_WIDTH)
++            view.panel.setFixedWidth(panel_width)
+         else:
+             view.panel.setMinimumWidth(0)
+             view.panel.setMaximumWidth(16777215)
+         self.new_button.setVisible(not narrow_header)
+         self.open_button.setVisible(not narrow_header)
+         self.microphone.setMinimumWidth(105 if narrow_header else 150)
+-        self.microphone.setMaximumWidth(150 if narrow_header else 220)
++        self.microphone.setMaximumWidth(150 if narrow_header else 260)
+ 
+         self._clear_layout(self.dock_row1)
+         self._clear_layout(self.dock_row2)
+@@ -770,8 +780,9 @@ class ScratchpadWindow(QMainWindow):
+                 document.setPlainText(draft.content)
+                 self.editor.format_document(document)
+                 document.setUndoRedoEnabled(True)
+-            if self.title_entry.text() != draft.title:
+-                self.title_entry.setText(draft.title)
++            shown_title = '' if draft.title == UNTITLED else draft.title
++            if self.title_entry.text() != shown_title:
++                self.title_entry.setText(shown_title)
+                 self.title_entry.setCursorPosition(0)
+         finally:
+             self.rendering = False
+@@ -882,7 +893,7 @@ class ScratchpadWindow(QMainWindow):
+             timer_text = ''
+         else:
+             self._set_hero_tone('ready', 'STANDBY', 'ready')
+-            timer_text = f'{MAX_RECORDING_LABEL} / take'
++            timer_text = f'Up to {MAX_RECORDING_LABEL} per take'
+ 
+         self.status_label.setText(message)
+         is_error = c.state == 'error' and not (recording or cleanup.busy)
+@@ -964,6 +975,10 @@ class ScratchpadWindow(QMainWindow):
+         for name in ('copy-clear', 'clear'):
+             self.actions_by_name[name].setEnabled(enabled)
+         self.copy_clear_button.setEnabled(enabled)
++        has_text = bool(self.editor.text())
++        self.actions_by_name['copy-all'].setEnabled(has_text)
++        self.copy_all_button.setEnabled(has_text)
++        self.cleanup_view.clean_button.setEnabled(self.cleanup.can_start() and has_text)
+ 
+     def clear_text(self, copied=False):
+         """Empty the draft's text as one undo step; the title, transcripts and versions stay."""
+@@ -1000,7 +1015,24 @@ class ScratchpadWindow(QMainWindow):
+         if copied is None or copied.replace('\r\n', '\n') != text:
+             self.show_notice('Clipboard could not be verified. Text kept.')
+             return False
+-        return self.clear_text(copied=True)
++        # The copied note stays in Drafts as it is; the next note starts fresh
++        # (Frank, 2026-11-27). Undo goes back to it.
++        c = self.controller
++        kept = c.draft.id
++        c.new_draft()
++        fresh = c.draft.id
++        self.editor.setFocus()
++
++        def back():
++            c.open_draft(kept)
++            empty = c.store.get_draft(fresh)
++            if not empty.content and empty.title == UNTITLED:
++                c.delete_draft(fresh)
++            self.editor.setFocus()
++        self.show_notice('Copied. The note is kept in Drafts.', 'Undo',
++                         lambda: self.perform(back))
++        self._update_clear_actions()
++        return True
+ 
+     def import_audio_dialog(self):
+         path, _filter = QFileDialog.getOpenFileName(self, 'Import audio file', str(Path.home()),
+@@ -1072,6 +1104,8 @@ class ScratchpadWindow(QMainWindow):
+ 
+     def _overlay_target(self):
+         c = self.controller
++        if c.focused():
++            return None  # the status strip says it; the pill is for other apps
+         if c.recording:
+             elapsed = max(0.0, c.clock() - c.recording_job['started_at'])
+             elapsed_int = int(elapsed)
+@@ -1098,7 +1132,8 @@ class ScratchpadWindow(QMainWindow):
+             if c.state == 'error':
+                 self._overlay_flash('error', c.message, '', 4000)
+             elif c.outcome == 'saved':
+-                hint = 'Copied · paste with Ctrl+V' if self._copied else 'Added to the draft'
++                hint = ('Copied · paste with Ctrl+V · also in the draft' if self._copied
++                        else 'Added to the draft')
+                 self._overlay_flash('saved', 'Saved', hint, 2000)
+             elif c.outcome == 'empty':
+                 self._overlay_flash('info', 'No speech detected', '', 2000)
+diff --git a/dogspeak_app/qt_cleanup.py b/dogspeak_app/qt_cleanup.py
+index b62f759..625b015 100644
+--- a/dogspeak_app/qt_cleanup.py
++++ b/dogspeak_app/qt_cleanup.py
+@@ -4,7 +4,7 @@ from datetime import datetime
+ from PySide6.QtCore import Qt
+ from PySide6.QtGui import QKeySequence
+ from PySide6.QtWidgets import (
+-    QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
++    QApplication, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+     QKeySequenceEdit, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy,
+     QToolButton, QVBoxLayout, QWidget)
+ 
+@@ -38,6 +38,7 @@ class CleanupView:
+     def __init__(self, window, cleanup):
+         self.window, self.cleanup = window, cleanup
+         self.updating = False
++        self.compact = False  # a narrow dock: Revert moves into the versions menu
+         cleanup.on_change = self.refresh
+         cleanup.on_replace = window.replace_text
+ 
+@@ -72,11 +73,14 @@ class CleanupView:
+         self.clean_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+         self.clean_button.setCursor(Qt.PointingHandCursor)
+         self.clean_button.setToolTip('Clean up this draft with your configured model (Ctrl+Shift+L)')
+-        self.clean_button.clicked.connect(lambda: window.perform(cleanup.start))
++        # The button greys out while Clean up runs, which would hand the keyboard
++        # to the next control (a suggestion's ✕); keep it in the draft instead.
++        self.clean_button.clicked.connect(
++            lambda: (window.editor.setFocus(), window.perform(cleanup.start)))
+         bar.addWidget(self.clean_button)
+ 
+-        self.revert_button = QPushButton('↶')
+-        self.revert_button.setToolTip('Revert to previous version')
++        self.revert_button = QPushButton('Revert')
++        self.revert_button.setToolTip('Go back to the previous version')
+         self.revert_button.setAccessibleName('Revert')
+         self.revert_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+         self.revert_button.setCursor(Qt.PointingHandCursor)
+@@ -144,7 +148,6 @@ class CleanupView:
+         title.setFont(font)
+         head.addWidget(title, 1)
+         hide = QToolButton()
+-        hide.setObjectName('flatBtn')
+         hide.setText('Hide')
+         hide.setCursor(Qt.PointingHandCursor)
+         hide.clicked.connect(lambda: self.show_panel(False))
+@@ -186,13 +189,19 @@ class CleanupView:
+         menu.clear()
+         versions = self.cleanup.versions()
+         current = self.cleanup.current_index()
+-        menu.addSection('Versions of this draft (last 20 kept)')
++        menu.addAction('Versions of this draft (last 20 kept)').setEnabled(False)
++        menu.addSeparator()
++        if current:
++            menu.addAction('Revert to the previous version',
++                           lambda: self.window.perform(self.cleanup.revert))
++            menu.addSeparator()
+         if not versions:
+             menu.addAction('Clean up saves a version first').setEnabled(False)
+         for index in reversed(range(len(versions))):
+             version = versions[index]
+-            text = (f'Version {index + 1}' + ('  (showing)' if index == current else '')
+-                    + f'  ·  {version["label"]} · {_time(version["created_at"])}')
++            parts = [f'Version {index + 1}' + (' (showing)' if index == current else ''),
++                     version['label'], _time(version['created_at'])]
++            text = ' · '.join(part for part in parts if part)
+             menu.addAction(text, lambda i=index: self.window.perform(
+                 lambda: self.cleanup.show_version(i)))
+ 
+@@ -207,6 +216,7 @@ class CleanupView:
+ 
+     def show_panel(self, shown):
+         window = self.window
++        before = QApplication.focusWidget() or window.focusWidget()
+         if window.stage.isHidden() or (shown and window.width() - d.PANEL_WIDTH
+                                               < d.MIN_WINDOW_WIDTH):
+             window.panel_swapped = shown  # narrow window: swap with the draft
+@@ -214,6 +224,13 @@ class CleanupView:
+             self.panel_wanted = shown
+             self.cleanup.store.set_setting('suggestions_panel', '1' if shown else '0')
+         window._apply_responsive_layout()
++        # A hidden button gives its focus to the next field, the title, where the next
++        # key would replace it. Go to the draft instead, or the Suggestions button.
++        now = QApplication.focusWidget() or window.focusWidget()
++        if now is window.title_entry and before is not window.title_entry or (
++                before is not None and before.isHidden()) or (
++                before is not None and not before.isVisibleTo(window) and window.isVisible()):
++            (window.editor if not window.stage.isHidden() else self.panel_button).setFocus()
+ 
+     def refresh(self):
+         c, cleanup, window = self.window.controller, self.cleanup, self.window
+@@ -225,13 +242,13 @@ class CleanupView:
+             self.purpose.setText(cleanup.purpose)
+             self.updating = False
+         self.clean_button.setText('Cleaning up…' if cleanup.busy else 'Clean up')
+-        self.clean_button.setEnabled(cleanup.can_start())
++        self.clean_button.setEnabled(cleanup.can_start() and bool(window.editor.text()))
+         versions = cleanup.versions()
+         current = cleanup.current_index()
+         has_versions = bool(versions)
+         self.version_menu.setText(
+             f'Version {current + 1} of {len(versions)}' if has_versions else 'No versions yet')
+-        self.revert_button.setVisible(has_versions)
++        self.revert_button.setVisible(has_versions and not self.compact)
+         self.version_menu.setVisible(has_versions)
+         self.revert_button.setEnabled(bool(current) and not busy_here)
+         self.version_menu.setEnabled(has_versions and not busy_here)
+@@ -243,7 +260,7 @@ class CleanupView:
+                 item.widget().deleteLater()
+         for index, text in suggestions:
+             card = QFrame()
+-            card.setObjectName('card')
++            card.setObjectName('suggestion')  # a note, not a button: only ✕ acts
+             row = QHBoxLayout(card)
+             row.setContentsMargins(d.SPACE_M, d.SPACE_S, d.SPACE_XS, d.SPACE_S)
+             body = QLabel(text)
+@@ -264,7 +281,7 @@ class CleanupView:
+         self.panel_button.setText(f'Suggestions  {len(suggestions)}')
+         self.suggestion_empty.setVisible(not suggestions)
+         self.suggestion_empty.setText(
+-            'Press Clean up to get suggestions.' if version_id is None
++            'Clean up adds suggestions here.' if version_id is None
+             else 'All dismissed. A new clean up brings fresh ones.')
+         problem = cleanup.problem
+         self.banner.setVisible(bool(problem))
+@@ -316,6 +333,7 @@ class SettingsDialog(QDialog):
+         self.key.setPlaceholderText('Loading…')
+         form.addRow('API key', self.key)
+         self.model = QLineEdit(config['model'])
++        self.model.setPlaceholderText('For example claude-sonnet-5-5')
+         form.addRow('Model', self.model)
+         column.addWidget(caption('The key is kept in Windows Credential Manager, not in '
+                                  'Dogspeak’s files. OpenRouter model names look like '
+@@ -362,7 +380,10 @@ class SettingsDialog(QDialog):
+ 
+         buttons = QDialogButtonBox(QDialogButtonBox.Close)
+         buttons.rejected.connect(self.close)
+-        layout.addWidget(buttons)
++        foot = QHBoxLayout()
++        foot.addWidget(caption('Changes are saved when you close Settings.'), 1)
++        foot.addWidget(buttons)
++        layout.addLayout(foot)
+ 
+         self.provider.currentIndexChanged.connect(self._provider_changed)
+         self.address.textChanged.connect(self._address_changed)
+diff --git a/dogspeak_app/qt_controls.py b/dogspeak_app/qt_controls.py
+index 4b09f29..3a27d08 100644
+--- a/dogspeak_app/qt_controls.py
++++ b/dogspeak_app/qt_controls.py
+@@ -5,7 +5,7 @@ the arrows here are painted by hand, centred, in the text colour.
+ """
+ from PySide6.QtCore import QPointF, QRectF, Qt
+ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+-from PySide6.QtWidgets import QComboBox, QToolButton
++from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QToolButton
+ 
+ from . import paths
+ from . import qt_design as d
+@@ -89,6 +89,23 @@ class ChevronButton(QToolButton):
+         painter.end()
+ 
+ 
++class ElidedLabel(QLabel):
++    """One line of text that ends in … instead of widening its parent."""
++
++    def __init__(self, text, parent=None):
++        super().__init__(text, parent)
++        self.full = text
++        self.setTextFormat(Qt.PlainText)
++        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
++        self.setToolTip(text if len(text) > 40 else '')
++
++    def resizeEvent(self, event):
++        super().resizeEvent(event)
++        shown = self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(0, self.width()))
++        if shown != self.text():
++            self.setText(shown)
++
++
+ def logo_pixmap(size):
+     path = paths.ROOT / 'data' / 'icons' / 'hicolor' / '256x256' / 'apps' / f'{APP_ID}.png'
+     if not path.exists():
+diff --git a/dogspeak_app/qt_design.py b/dogspeak_app/qt_design.py
+index 076ffde..30f98f0 100644
+--- a/dogspeak_app/qt_design.py
++++ b/dogspeak_app/qt_design.py
+@@ -37,6 +37,11 @@ CONTROL_HEIGHT = 30
+ ICON = 16
+ CHEVRON = 9               # width of the drawn chevron on menus and lists
+ CHEVRON_ROOM = 28         # right padding that keeps text clear of it
++RECORD_WIDTH = 96
++DOCK_COMPACT = 560        # below this stage width Revert lives in the versions menu
++DOCK_ONE_ROW = 900        # below this stage width the dock uses two rows
++HEADER_COMPACT = 600      # below this window width New and Drafts move into ☰ only
++PANEL_NARROW = 240        # the Suggestions panel at half a laptop screen
+ WATERMARK = 132           # the faint dog in an empty draft
+ WATERMARK_OPACITY = 0.09
+ RADIUS_SMALL = RADIUS_CONTROL
+@@ -149,8 +154,8 @@ def stylesheet(dark=False):
+         border-color: {p['warn']};
+     }}
+     QFrame#heroStrip[tone="transcribing"] {{
+-        background: {p['local_soft']};
+-        border-color: {p['local']};
++        background: {p['warn_soft']};
++        border-color: {p['warn']};
+     }}
+     QFrame#heroStrip[tone="llm"] {{
+         background: {p['ext_soft']};
+@@ -187,9 +192,9 @@ def stylesheet(dark=False):
+         border-color: {p['warn']};
+     }}
+     QLabel#stateLamp[lamp="transcribing"] {{
+-        background: {p['local']};
+-        color: {p['accent_ink']};
+-        border-color: {p['local']};
++        background: {p['warn']};
++        color: {p['warn_ink']};
++        border-color: {p['warn']};
+     }}
+     QLabel#stateLamp[lamp="llm"] {{
+         background: {p['ext']};
+@@ -260,6 +265,9 @@ def stylesheet(dark=False):
+         background: {p['canvas']};
+         border-color: {p['ink']};
+     }}
++    QPushButton:focus, QToolButton:focus {{
++        border-color: {p['ext']};
++    }}
+     QPushButton:pressed, QToolButton:pressed {{
+         background: {p['surface']};
+     }}
+@@ -370,19 +378,28 @@ def stylesheet(dark=False):
+         border-radius: {RADIUS_CARD}px;
+         background: {p['elevated']};
+     }}
++    QFrame#suggestion {{
++        border: none;
++        border-left: 3px solid {p['ext']};
++        background: transparent;
++    }}
+ 
+     /* Banner & Notice */
++    QFrame#banner, QFrame#notice {{
++        margin: {SPACE_S}px {SPACE_M}px 0 {SPACE_M}px;
++        border-radius: {RADIUS_STRIP}px;
++    }}
+     QFrame#banner {{
+         background: {p['warn_soft']};
+-        border-bottom: 1px solid {p['warn']};
++        border: 1px solid {p['warn']};
+     }}
+     QFrame#banner[error="true"] {{
+         background: {p['danger_soft']};
+-        border-bottom: 1px solid {p['danger']};
++        border: 1px solid {p['danger']};
+     }}
+     QFrame#notice {{
+         background: {p['local_soft']};
+-        border-top: 1px solid {p['local']};
++        border: 1px solid {p['local']};
+     }}
+ 
+     /* Menus, Lists & Settings */
+diff --git a/dogspeak_app/qt_editor.py b/dogspeak_app/qt_editor.py
+index 02acd14..41b47f5 100644
+--- a/dogspeak_app/qt_editor.py
++++ b/dogspeak_app/qt_editor.py
+@@ -79,6 +79,12 @@ class DraftEditor(QPlainTextEdit):
+             self._was_empty = empty
+             self.viewport().update()
+ 
++    def keyPressEvent(self, event):
++        if event.key() == Qt.Key_Tab and event.modifiers() == Qt.ControlModifier:
++            self.insertPlainText('\t')  # Tab moves to the next control
++            return
++        super().keyPressEvent(event)
++
+     def paintEvent(self, event):
+         super().paintEvent(event)
+         if not self.document().isEmpty():
+diff --git a/tests/test_qt.py b/tests/test_qt.py
+index f4756fb..d74da93 100644
+--- a/tests/test_qt.py
++++ b/tests/test_qt.py
+@@ -176,6 +176,7 @@ class QtWindowTests(unittest.TestCase):
+     def test_recording_shows_the_pill_and_holds_enter_and_esc_until_done(self):
+         self.window.show()
+         self.ready()
++        self.controller.focused = lambda: False  # recording for another app
+         self.window.editor.setPlainText('Hello world')
+         self.window.editor.moveCursor(self.window.editor.textCursor().MoveOperation.End)
+         self.window.last_edit = float('-inf')  # not typing
+@@ -218,7 +219,7 @@ class QtWindowTests(unittest.TestCase):
+         self.record_and_transcribe('From elsewhere.')
+         self.assertEqual(self.window.editor.text(), 'First line\n\nFrom elsewhere.')
+         self.assertEqual(QGuiApplication.clipboard().text(), 'From elsewhere.')
+-        self.assertEqual(self.window.pill.hint, 'Copied · paste with Ctrl+V')
++        self.assertEqual(self.window.pill.hint, 'Copied · paste with Ctrl+V · also in the draft')
+ 
+     def test_result_waits_while_typing(self):
+         self.window.show()
+@@ -239,7 +240,16 @@ class QtWindowTests(unittest.TestCase):
+         QApplication.sendEvent(self.window.editor, event)
+         self.assertIsNone(self.controller.recording_job)
+         self.assertEqual(self.controller.outcome, 'cancelled')
+-        self.assertEqual(self.window.pill.title, 'Cancelled')
++        self.assertFalse(self.window.pill.isVisible(), 'the window is in front: no pill')
++
++    def test_the_pill_stays_away_while_dogspeak_is_in_front(self):
++        """The status strip already says it; the pill is for dictating into other apps."""
++        self.ready()
++        self.window.toggle_recording()
++        self.assertFalse(self.window.pill.isVisible())
++        self.controller.focused = lambda: False
++        self.controller.tick()
++        self.assertTrue(self.window.pill.isVisible())
+ 
+     def test_refused_shortcut_from_another_app_explains_on_the_pill(self):
+         self.window.toggle_recording()  # still loading
+@@ -295,29 +305,29 @@ class QtWindowTests(unittest.TestCase):
+         self.assertIn('API key', self.window.cleanup_view.banner_text.text())
+         self.assertEqual(self.window.cleanup_view.banner_button.text(), 'Open Settings')
+ 
+-    def test_copy_and_clear_copies_then_clears_as_one_undo_step(self):
+-        w = self.window
++    def test_copy_and_clear_copies_keeps_the_note_and_starts_a_new_draft(self):
++        w, c = self.window, self.controller
+         w.title_entry.setText('Login bug')
+         w._changed(title=True)
+         w.editor.setPlainText('line one\nline two')
+         w._changed()
++        kept = c.draft.id
+         self.assertTrue(w.actions_by_name['copy-clear'].isEnabled())
+         w.actions_by_name['copy-clear'].trigger()
+         self.assertEqual(QGuiApplication.clipboard().text(), 'line one\nline two')
++        self.assertNotEqual(c.draft.id, kept)
+         self.assertEqual(w.editor.text(), '')
+-        self.assertEqual(w.title_entry.text(), 'Login bug')
+-        self.assertFalse(w.notice.isHidden())
+-        self.assertEqual(w.notice_text.text(), 'Copied and cleared')
++        self.assertEqual(w.title_entry.text(), '', 'a fresh, untitled draft')
++        self.assertEqual(w.notice_text.text(), 'Copied. The note is kept in Drafts.')
+         self.assertFalse(w.actions_by_name['copy-clear'].isEnabled(), 'nothing left to clear')
+-        self.controller.flush()
+-        self.assertEqual(self.store.get_draft(self.controller.draft.id).content, '')
+-        self.assertEqual(self.store.get_draft(self.controller.draft.id).title, 'Login bug')
+-        w.notice_button.click()
++        note = self.store.get_draft(kept)
++        self.assertEqual((note.title, note.content), ('Login bug', 'line one\nline two'))
++        fresh = c.draft.id
++        w.notice_button.click()  # Undo: back to the note, and the empty draft goes
++        self.assertEqual(c.draft.id, kept)
+         self.assertEqual(w.editor.text(), 'line one\nline two')
+         self.assertTrue(w.notice.isHidden())
+-        w.actions_by_name['copy-clear'].trigger()
+-        w.editor.undo()  # Ctrl+Z also brings it back
+-        self.assertEqual(w.editor.text(), 'line one\nline two')
++        self.assertNotIn(fresh, [d.id for d in self.store.list_drafts()])
+ 
+     def test_clear_leaves_the_clipboard_and_typing_removes_the_undo(self):
+         w = self.window
+@@ -382,6 +392,66 @@ class QtWindowTests(unittest.TestCase):
+         view.panel_button.click()
+         self.assertFalse(view.panel.isHidden())
+ 
++    def test_hiding_the_suggestions_does_not_hand_the_keyboard_to_the_title(self):
++        """The next key would replace the title (round 1 of the design review)."""
++        self.window.show()
++        self.window.title_entry.setText('Bug report')
++        from PySide6.QtWidgets import QToolButton
++        view = self.window.cleanup_view
++        hide = next(b for b in view.panel.findChildren(QToolButton) if b.text() == 'Hide')
++        self.window.activateWindow()
++        QApplication.processEvents()
++        hide.setFocus()
++        QApplication.processEvents()
++        hide.click()
++        QApplication.processEvents()
++        self.assertTrue(view.panel.isHidden())
++        self.assertIsNot(self.window.focusWidget(), self.window.title_entry)
++
++    def test_a_new_draft_has_an_empty_title_with_untitled_as_its_hint(self):
++        self.assertEqual(self.window.title_entry.text(), '')
++        self.assertEqual(self.window.title_entry.placeholderText(), 'Untitled')
++        self.window.title_entry.textEdited.emit('Monday')
++        self.window.title_entry.setText('Monday')
++        self.window.title_entry.textEdited.emit('Monday')
++        self.controller.flush()
++        self.assertEqual(self.store.get_draft(self.controller.draft.id).title, 'Monday')
++
++    def test_an_empty_draft_greys_out_copy_and_clean_up(self):
++        self.ready()
++        w = self.window
++        self.assertFalse(w.copy_all_button.isEnabled())
++        self.assertFalse(w.cleanup_view.clean_button.isEnabled())
++        w.editor.setPlainText('Some words')
++        self.assertTrue(w.copy_all_button.isEnabled())
++        self.assertTrue(w.cleanup_view.clean_button.isEnabled())
++
++    def test_tab_leaves_the_draft_and_ctrl_tab_types_a_tab(self):
++        self.window.show()
++        editor = self.window.editor
++        editor.setFocus()
++        QApplication.sendEvent(editor, QKeyEvent(QEvent.KeyPress, Qt.Key_Tab, Qt.ControlModifier))
++        self.assertEqual(editor.text(), '\t')
++        self.assertTrue(editor.tabChangesFocus())
++
++    def test_undo_and_redo_are_in_the_main_menu(self):
++        names = [a.text() for a in self.window.menu_button.menu().actions()]
++        self.assertIn('Undo', names)
++        self.assertIn('Redo', names)
++        editor = self.window.editor
++        editor.setPlainText('')
++        editor.insertPlainText('kept')
++        self.window.actions_by_name['undo'].trigger()
++        self.assertEqual(editor.text(), '')
++
++    def test_half_a_laptop_screen_keeps_the_draft_and_a_narrower_panel(self):
++        view = self.window.cleanup_view
++        self.window.resize(683, 700)
++        self.window._apply_responsive_layout(683)
++        self.assertFalse(view.panel.isHidden())
++        self.assertFalse(self.window.stage.isHidden())
++        self.assertEqual(view.panel.width() if view.panel.width() else view.panel.maximumWidth(), 240)
++
+     def test_a_narrow_window_swaps_the_suggestions_with_the_draft(self):
+         """Side by side, both would be cut off below the draft's minimum width."""
+         view = self.window.cleanup_view
+@@ -439,16 +509,17 @@ class QtWindowTests(unittest.TestCase):
+ 
+     def test_hero_strip_surfaces_loading_on_air_cap_and_external_llm(self):
+         w = self.window
+-        # Model loading shows WARMING UP lamp, puppy mascot and meter
++        self.controller.focused = lambda: False  # the pill checks below are for other apps
++        # Model loading shows the WARMING UP lamp and the meter
+         self.assertEqual(w.state_lamp.text(), 'WARMING UP')
+-        self.assertFalse(w.tape_meter.isHidden())
++        self.assertNotEqual(w.tape_meter.mode, 'hidden')
+         self.assertEqual(w.tape_meter.mode, 'loading')
+ 
+-        # Ready shifts to STANDBY with 1:55/take hardware spec and hides meter
++        # Ready shifts to STANDBY with the per-take limit and blanks the meter
+         self.ready()
+         self.assertEqual(w.state_lamp.text(), 'STANDBY')
+-        self.assertEqual(w.timer_label.text(), '1:55 / take')
+-        self.assertTrue(w.tape_meter.isHidden())
++        self.assertEqual(w.timer_label.text(), 'Up to 1:55 per take')
++        self.assertEqual(w.tape_meter.mode, 'hidden')
+ 
+         # Recording shows ON AIR lamp, M:SS / 1:55 readout and filled tape meter
+         now = [100.0]

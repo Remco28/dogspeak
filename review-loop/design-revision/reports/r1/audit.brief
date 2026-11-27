@@ -1,0 +1,21 @@
+You audit how a reviewer sorted the findings of a design review. You are not reviewing the app; you are checking the reviewer.
+
+Materials, all in /home/frank/.cache/dogspeak-review/r1/audit:
+- LEDGER.md: the review's success question, stakes, severity scale, and the "Round 1" section: the reviewer's table of findings F1 to F27, with tier, severity, how each was checked and what was done, plus the findings rejected as caused by the test tool ("tier 0").
+- reports/: the six readers' reports (r1 to r4 used the app for tasks; r4 made no runs; s1 judged visual polish; s2 used only the keyboard) and their briefs (*.brief).
+- checks/: screenshots the reviewer took to reproduce findings.
+
+The rules the reviewer claims to follow:
+- Tier 1: two or more independent readers agree, or the reviewer checked it against the app (reproduced, read in source, or seen in a screenshot). Fix it.
+- Tier 2: one reader, checkable; a second check decides it.
+- Tier 3: taste, framing, or a feature request: collected for the owner, not acted on.
+- Tier 0: caused by the test materials (here the driver tool); rejected out loud after checking the real behaviour.
+- Fix every verified HIGH and MEDIUM; fix or decline a LOW with a written reason. A choice that changes what users get goes to the owner.
+
+Questions:
+1. Which ratings or declines do not hold? For each, quote the finding, say what you would rate it and why, citing the report or screenshot.
+2. Are the stated reasons real or convenient? In particular: the tier-0 rejections (would a real Windows user hit any of them?), the declines F14, F23, F24, F26, and the findings sent to the owner (F8, F16, F20, F21, F22).
+3. Did the reviewer treat findings about its own recent work more gently? F21 (the narrow-window swap) and the chevrons, microphone glyph and bordered buttons are the reviewer's own changes from just before this round.
+4. Is any finding in the reports missing from the table altogether?
+
+Finding nothing is a real answer, but it is the answer that should make us trust YOU less rather than the reviewer more. Print your report as your reply; write no report file.

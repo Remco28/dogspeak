@@ -269,12 +269,19 @@ class Driver:
             return
         number, words = self.steps.pop(0)
         delay = 150
-        try:
-            delay = self.do(words) or delay
-            print(f'{number}: {" ".join(words)}', flush=True)
-        except Exception as exc:
-            print(f'{number}: {" ".join(words)} -> could not do this: {exc}', flush=True)
+        if words[0].lower() == 'wait':
+            try:
+                delay = float(words[1]) * 1000
+            except (IndexError, ValueError):
+                pass
+        # Schedule the next step first: a click that opens a confirmation box
+        # waits inside the click until the box closes.
         QTimer.singleShot(int(delay), self.next)
+        print(f'{number}: {" ".join(words)}', flush=True)
+        try:
+            self.do(words)
+        except Exception as exc:
+            print(f'   could not do step {number}: {exc}', flush=True)
 
     def do(self, words):
         verb, args = words[0].lower(), words[1:]
@@ -336,6 +343,8 @@ class Driver:
                 return 3
             if w.windowFlags() & Qt.WindowStaysOnTopHint:
                 return 2
+            if w is QApplication.activeModalWidget():
+                return 1.5
             return 1
         return sorted(found, key=layer)
 
@@ -352,7 +361,8 @@ class Driver:
     def hit(self, x, y):
         point = QPoint(x, y)
         for w in reversed(self.windows()):
-            if w.geometry().contains(point) and w.windowType() != Qt.ToolTip:
+            if (w.geometry().contains(point) and w.windowType() != Qt.ToolTip
+                    and not w.windowFlags() & Qt.WindowTransparentForInput):
                 local = point - w.geometry().topLeft()
                 child = w.childAt(local) or w
                 return child, child.mapFrom(w, local) if child is not w else local
@@ -362,6 +372,8 @@ class Driver:
         QToolTip.hideText()
         target, at = self.hit(x, y)
         if target is None:
+            return
+        if verb == 'click' and self.pick_from_list(x, y):
             return
         button = Qt.RightButton if verb == 'rightclick' else Qt.LeftButton
         if verb == 'doubleclick':
@@ -374,6 +386,26 @@ class Driver:
                 QContextMenuEvent.Mouse, at, target.mapToGlobal(at)))
         else:
             QTest.mouseClick(target, button, Qt.NoModifier, at)
+
+    def pick_from_list(self, x, y):
+        """A click on an open drop-down list picks the row under it, as on Windows.
+        (Sending the click itself fails headless: the row goes away mid-click.)"""
+        from PySide6.QtWidgets import QAbstractItemView, QComboBox
+        popup = QApplication.activePopupWidget()
+        if popup is None or isinstance(popup, QMenu):
+            return False
+        combo = popup.parentWidget()
+        while combo is not None and not isinstance(combo, QComboBox):
+            combo = combo.parentWidget()
+        view = popup.findChild(QAbstractItemView)
+        if combo is None or view is None:
+            return False
+        point = view.viewport().mapFromGlobal(QPoint(x, y))
+        index = view.indexAt(point)
+        if index.isValid():
+            combo.setCurrentIndex(index.row())
+        combo.hidePopup()
+        return True
 
     def hover(self, x, y):
         target, at = self.hit(x, y)
@@ -395,8 +427,19 @@ class Driver:
                    and not (w.windowFlags() & Qt.WindowStaysOnTopHint)]
             (top[-1] if top else self.window).activateWindow()
             self.app.processEvents()
-        return (QApplication.activePopupWidget() or QApplication.activeModalWidget()
-                or QApplication.focusWidget() or self.window)
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            return popup.focusWidget() or popup
+        modal = QApplication.activeModalWidget()
+        if modal is not None:
+            return modal.focusWidget() or modal
+        # The top window that takes keys: a dialog if one is open, else the main window.
+        for w in reversed(self.windows()):
+            if w.windowType() in (Qt.ToolTip, Qt.Popup) or w.windowFlags() & (
+                    Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus):
+                continue
+            return w.focusWidget() or w
+        return QApplication.focusWidget() or self.window
 
 
 def read_steps(given):

@@ -33,7 +33,8 @@ model ("Clean up") before copying it somewhere else. You have a copy of its
 window that you drive with a small tool. Each run starts Dogspeak fresh, does
 your steps, saves screenshots, and quits.
 
-Run it like this (it takes 5 to 15 seconds):
+Run it like this (it takes 5 to 15 seconds). Type the command exactly as shown,
+with the full paths and no `cd`; any other form is refused:
 
     {command} {copy}/shots/<run-name> "<steps separated by semicolons>"
 
