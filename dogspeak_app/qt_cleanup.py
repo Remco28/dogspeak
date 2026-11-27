@@ -1,7 +1,7 @@
 """Clean up widgets for the Qt window: dock controls, banner, suggestions panel, Settings."""
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
@@ -30,6 +30,11 @@ def caption(text, wrap=True):
     font.setPointSize(d.TEXT_CAPTION + 1)
     label.setFont(font)
     return label
+
+
+PANEL_HINT = 'From the last clean up. Speak missing details into your draft, then dismiss.'
+PANEL_HINT_SWAPPED = ('From the last clean up. Press Suggestions or Hide to go back to your '
+                      'draft, speak the missing details, then dismiss them here.')
 
 
 class CleanupView:
@@ -98,6 +103,7 @@ class CleanupView:
 
         # Banner: setup needed, or the last clean up failed.
         self.banner = QFrame()
+        self.banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.banner.setObjectName('banner')
         banner = QHBoxLayout(self.banner)
         banner.setContentsMargins(d.SPACE_L, d.SPACE_S, d.SPACE_L, d.SPACE_S)
@@ -109,6 +115,14 @@ class CleanupView:
         self.banner_button.setCursor(Qt.PointingHandCursor)
         self.banner_button.clicked.connect(self._banner_clicked)
         banner.addWidget(self.banner_button)
+        close = QToolButton()
+        close.setObjectName('flatBtn')
+        close.setText('✕')
+        close.setToolTip('Dismiss')
+        close.setAccessibleName('Dismiss')
+        close.setCursor(Qt.PointingHandCursor)
+        close.clicked.connect(self._dismiss_banner)
+        banner.addWidget(close)
         self.banner.hide()
 
         # Suggestions panel
@@ -126,6 +140,7 @@ class CleanupView:
         self.panel.setObjectName('suggestionsPanel')
         self.panel.setFrameShape(QFrame.NoFrame)
         self.panel.setFixedWidth(d.PANEL_WIDTH)
+        self._steady_dock()
         outer = QHBoxLayout(self.panel)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -147,19 +162,43 @@ class CleanupView:
         font.setBold(True)
         title.setFont(font)
         head.addWidget(title, 1)
-        hide = QToolButton()
+        hide = self.hide_button = QToolButton()
         hide.setText('Hide')
         hide.setCursor(Qt.PointingHandCursor)
         hide.clicked.connect(lambda: self.show_panel(False))
         head.addWidget(hide)
         column.addLayout(head)
-        column.addWidget(caption('From the last clean up. Speak missing details into your draft, then dismiss.'))
+        self.panel_caption = caption(PANEL_HINT)
+        column.addWidget(self.panel_caption)
         self.suggestion_list = QVBoxLayout()
         self.suggestion_list.setSpacing(d.SPACE_S)
         column.addLayout(self.suggestion_list)
         self.suggestion_empty = caption('')
         column.addWidget(self.suggestion_empty)
         column.addStretch(1)
+
+    def _steady_dock(self):
+        """Controls keep their size between states: "Cleaning up…" is wider than
+        "Clean up", and a tool button is a few pixels taller than a push button."""
+        self.clean_button.setText('Cleaning up…')
+        self.clean_button.ensurePolished()
+        self.clean_button.setMinimumWidth(self.clean_button.sizeHint().width())
+        self.clean_button.setText('Clean up')
+        height = self.clean_button.sizeHint().height()
+        for control in (self.purpose, self.purpose_menu, self.clean_button,
+                        self.revert_button, self.version_menu):
+            control.setFixedHeight(height)
+
+    def _dismiss(self, version_id, index):
+        # The ✕ goes away; without this the keyboard would land in the title.
+        self.hide_button.setFocus()
+        self.cleanup.dismiss(version_id, index)
+
+    def can_press(self):
+        """Clean up needs text, except before setup: then pressing it explains the setup."""
+        config = self.cleanup.config()
+        set_up = bool(config['base_url'] and config['model'])
+        return self.cleanup.can_start() and (bool(self.window.editor.text()) or not set_up)
 
     # Purpose
     def _purpose_changed(self, text):
@@ -169,6 +208,7 @@ class CleanupView:
     def pick_purpose(self, text):
         self.updating = True
         self.purpose.setText(text)
+        self.purpose.setCursorPosition(0)  # show its start, not its tail
         self.updating = False
         self.cleanup.set_purpose(text, remember=True)
 
@@ -205,6 +245,11 @@ class CleanupView:
             menu.addAction(text, lambda i=index: self.window.perform(
                 lambda: self.cleanup.show_version(i)))
 
+    def _dismiss_banner(self):
+        self.cleanup.problem = None
+        self.window.editor.setFocus()
+        self.refresh()
+
     def _banner_clicked(self):
         kind = self.cleanup.problem[0] if self.cleanup.problem else None
         self.cleanup.problem = None
@@ -217,8 +262,7 @@ class CleanupView:
     def show_panel(self, shown):
         window = self.window
         before = QApplication.focusWidget() or window.focusWidget()
-        if window.stage.isHidden() or (shown and window.width() - d.PANEL_WIDTH
-                                              < d.MIN_WINDOW_WIDTH):
+        if window.stage.isHidden() or (shown and not window.panel_fits(window.width())):
             window.panel_swapped = shown  # narrow window: swap with the draft
         else:
             self.panel_wanted = shown
@@ -240,9 +284,10 @@ class CleanupView:
         if self.purpose.text() != cleanup.purpose:
             self.updating = True
             self.purpose.setText(cleanup.purpose)
+            self.purpose.setCursorPosition(0)
             self.updating = False
         self.clean_button.setText('Cleaning up…' if cleanup.busy else 'Clean up')
-        self.clean_button.setEnabled(cleanup.can_start() and bool(window.editor.text()))
+        self.clean_button.setEnabled(self.can_press())
         versions = cleanup.versions()
         current = cleanup.current_index()
         has_versions = bool(versions)
@@ -254,6 +299,10 @@ class CleanupView:
         self.version_menu.setEnabled(has_versions and not busy_here)
         window.set_locked(busy_here)
         version_id, suggestions = cleanup.suggestions()
+        finished = getattr(self, 'was_busy', False) and not cleanup.busy and not cleanup.problem
+        self.was_busy = bool(cleanup.busy)
+        if finished and suggestions:
+            window.show_notice('Clean up done. Its suggestions replace the earlier ones.')
         while self.suggestion_list.count():
             item = self.suggestion_list.takeAt(0)
             if item.widget():
@@ -275,7 +324,7 @@ class CleanupView:
             dismiss.setToolTip('Dismiss suggestion')
             dismiss.setAccessibleName('Dismiss suggestion')
             dismiss.setCursor(Qt.PointingHandCursor)
-            dismiss.clicked.connect(lambda _=False, v=version_id, i=index: cleanup.dismiss(v, i))
+            dismiss.clicked.connect(lambda _=False, v=version_id, i=index: self._dismiss(v, i))
             row.addWidget(dismiss, 0, Qt.AlignTop)
             self.suggestion_list.addWidget(card)
         self.panel_button.setText(f'Suggestions  {len(suggestions)}')
@@ -333,7 +382,9 @@ class SettingsDialog(QDialog):
         self.key.setPlaceholderText('Loading…')
         form.addRow('API key', self.key)
         self.model = QLineEdit(config['model'])
-        self.model.setPlaceholderText('For example claude-sonnet-5-5')
+        self.model.setPlaceholderText('Model name (see the examples below)')
+        self.model.installEventFilter(self)
+        self.model.textEdited.connect(lambda _t: setattr(self, 'model_suggested', False))
         form.addRow('Model', self.model)
         column.addWidget(caption('The key is kept in Windows Credential Manager, not in '
                                  'Dogspeak’s files. OpenRouter model names look like '
@@ -362,7 +413,8 @@ class SettingsDialog(QDialog):
         row.addWidget(self.shortcut, 1)
         row.addWidget(reset)
         shortcut.addRow('Record / stop', row)
-        self.shortcut_note = caption('Works from any app. Enter stops a recording and Esc '
+        self.shortcut_note = caption('To change it, click the field and press the new keys. '
+                                     'Works from any app. Enter stops a recording and Esc '
                                      'cancels it, while one is running.')
         shortcut.addRow(self.shortcut_note)
         layout.addWidget(shortcut_group)
@@ -420,6 +472,13 @@ class SettingsDialog(QDialog):
         current = self.model.text().strip()
         if suggested and not current.startswith(suggested.split('-')[0] + '-'):
             self.model.setText(suggested)
+            self.model_suggested = True  # typing replaces it (see eventFilter)
+
+    def eventFilter(self, watched, event):
+        if (watched is self.model and event.type() == QEvent.Type.FocusIn
+                and getattr(self, 'model_suggested', False)):
+            QTimer.singleShot(0, self.model.selectAll)
+        return super().eventFilter(watched, event)
 
     def _address_changed(self, text):
         url = text.strip()

@@ -408,9 +408,9 @@ class QtWindowTests(unittest.TestCase):
         self.assertTrue(view.panel.isHidden())
         self.assertIsNot(self.window.focusWidget(), self.window.title_entry)
 
-    def test_a_new_draft_has_an_empty_title_with_untitled_as_its_hint(self):
+    def test_a_new_draft_has_an_empty_title_with_a_hint_saying_what_it_is(self):
         self.assertEqual(self.window.title_entry.text(), '')
-        self.assertEqual(self.window.title_entry.placeholderText(), 'Untitled')
+        self.assertEqual(self.window.title_entry.placeholderText(), 'Draft title')
         self.window.title_entry.textEdited.emit('Monday')
         self.window.title_entry.setText('Monday')
         self.window.title_entry.textEdited.emit('Monday')
@@ -421,6 +421,10 @@ class QtWindowTests(unittest.TestCase):
         self.ready()
         w = self.window
         self.assertFalse(w.copy_all_button.isEnabled())
+        self.assertTrue(w.cleanup_view.clean_button.isEnabled(),
+                        'before setup, pressing Clean up explains the setup')
+        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+        w._update_clear_actions()
         self.assertFalse(w.cleanup_view.clean_button.isEnabled())
         w.editor.setPlainText('Some words')
         self.assertTrue(w.copy_all_button.isEnabled())
@@ -433,6 +437,59 @@ class QtWindowTests(unittest.TestCase):
         QApplication.sendEvent(editor, QKeyEvent(QEvent.KeyPress, Qt.Key_Tab, Qt.ControlModifier))
         self.assertEqual(editor.text(), '\t')
         self.assertTrue(editor.tabChangesFocus())
+
+    def test_menu_undo_cannot_touch_a_draft_that_clean_up_has_locked(self):
+        w = self.window
+        w.editor.setPlainText('')
+        w.editor.insertPlainText('typed')
+        self.assertTrue(w.actions_by_name['undo'].isEnabled())
+        w.set_locked(True)
+        self.assertFalse(w.actions_by_name['undo'].isEnabled())
+        w.actions_by_name['undo'].trigger()
+        self.assertEqual(w.editor.text(), 'typed')
+        w.set_locked(False)
+
+    def test_cancelling_with_dogspeak_in_front_says_so_in_the_window(self):
+        self.ready()
+        self.window.toggle_recording()
+        self.controller.cancel_recording()
+        self.controller.tick()
+        self.assertFalse(self.window.notice.isHidden())
+        self.assertEqual(self.window.notice_text.text(), 'Recording cancelled.')
+
+    def test_the_microphone_tooltip_names_the_chosen_microphone(self):
+        self.window.microphone.setCurrentIndex(1)
+        self.assertEqual(self.window.microphone.toolTip(), 'Microphone: USB microphone')
+
+    def test_the_ready_status_opens_settings_at_the_shortcut(self):
+        self.ready()
+        w = self.window
+        self.assertTrue(w.status_label.property('link'))
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        event = QMouseEvent(QEvent.MouseButtonRelease, QPointF(5, 5), QPointF(5, 5),
+                            Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+        self.assertTrue(w.eventFilter(w.status_label, event))
+        self.assertIsNotNone(w.settings_dialog)
+        w.settings_dialog.reject()
+
+    def test_the_setup_banner_can_be_dismissed(self):
+        view = self.window.cleanup_view
+        self.window.editor.setPlainText('text')
+        self.cleanup.start()
+        self.assertFalse(view.banner.isHidden())
+        view._dismiss_banner()
+        self.assertTrue(view.banner.isHidden())
+
+    def test_the_suggestions_button_and_panel_agree_at_every_width(self):
+        view = self.window.cleanup_view
+        for width in (1040, 740, 700, 683, 640, 500):
+            self.window.resize(width, 700)
+            self.window._apply_responsive_layout(width)
+            for _ in range(2):
+                view.panel_button.click()
+                with self.subTest(width=width):
+                    self.assertEqual(view.panel_button.isChecked(), not view.panel.isHidden())
 
     def test_undo_and_redo_are_in_the_main_menu(self):
         names = [a.text() for a in self.window.menu_button.menu().actions()]
@@ -559,12 +616,13 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(w.tape_meter.mode, 'llm')
         self.cleanup.busy = None
 
-    def test_narrow_window_switches_dock_to_two_rows_without_clipping(self):
+    def test_the_dock_uses_two_rows_at_every_width(self):
+        """One row never fits within the dock's maximum width (design review round 2)."""
         w = self.window
         w.cleanup_view.show_panel(False)
-        w.resize(1000, 700)
-        w._apply_responsive_layout(1000)
-        self.assertTrue(w.dock_row2_widget.isHidden())
+        w.resize(1300, 700)
+        w._apply_responsive_layout(1300)
+        self.assertFalse(w.dock_row2_widget.isHidden())
         w.resize(450, 700)
         w._apply_responsive_layout(450)
         self.assertFalse(w.dock_row2_widget.isHidden())

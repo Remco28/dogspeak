@@ -4,8 +4,8 @@ Qt counts positions in UTF-16 code units, and the rest of Dogspeak counts
 Python characters. to_qt() and from_qt() convert, so an emoji never shifts a
 transcript into the middle of a word.
 """
-from PySide6.QtCore import QEvent, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QTextBlockFormat, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextBlockFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
 
 from . import qt_design as d
@@ -159,6 +159,7 @@ class DraftEditor(QPlainTextEdit):
     def paint_gutter(self, event):
         painter = QPainter(self.gutter)
         painter.setFont(self.gutter_font)
+        gutter_metrics = QFontMetrics(self.gutter_font)
         pal = d.palette(d.is_dark(self))
         muted = QColor(pal["muted"])
         active = QColor(pal["ink"])
@@ -170,8 +171,12 @@ class DraftEditor(QPlainTextEdit):
             if block.isVisible() and bottom >= event.rect().top():
                 number = block.blockNumber()
                 painter.setPen(active if number == current else muted)
-                painter.drawText(0, top, self.gutter.width() - d.SPACE_S,
-                                 self.fontMetrics().height(), Qt.AlignRight, str(number + 1))
+                # On the first line's baseline, so a smaller number lines up with the text.
+                label = str(number + 1)
+                line = block.layout().lineAt(0) if block.layout().lineCount() else None
+                baseline = top + (line.y() + line.ascent() if line else self.fontMetrics().ascent())
+                x = self.gutter.width() - d.SPACE_S - gutter_metrics.horizontalAdvance(label)
+                painter.drawText(QPointF(x, baseline), label)
             block = block.next()
             top = bottom
 

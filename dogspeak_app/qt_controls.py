@@ -5,7 +5,8 @@ the arrows here are painted by hand, centred, in the text colour.
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QToolButton
+from PySide6.QtWidgets import (
+    QComboBox, QLabel, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton)
 
 from . import paths
 from . import qt_design as d
@@ -54,12 +55,29 @@ class ChevronCombo(QComboBox):
     def __init__(self, microphone=False, parent=None):
         super().__init__(parent)
         self.microphone = microphone
+        self.compact = False
         self.setProperty('chevron', True)
         if microphone:
             self.setProperty('leadingIcon', True)
 
+    def set_compact(self, compact):
+        """Only the glyph and the chevron; the tooltip names the choice."""
+        if compact != self.compact:
+            self.compact = compact
+            self.update()
+
     def paintEvent(self, event):
-        super().paintEvent(event)
+        # The box and its text, the text ending in … when it does not fit.
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        field = self.style().subControlRect(QStyle.CC_ComboBox, option,
+                                            QStyle.SC_ComboBoxEditField, self)
+        option.currentText = '' if self.compact else self.fontMetrics().elidedText(
+            option.currentText, Qt.ElideRight, max(0, field.width()))
+        painter.drawComplexControl(QStyle.CC_ComboBox, option)
+        painter.drawControl(QStyle.CE_ComboBoxLabel, option)
+        painter.end()
         painter = QPainter(self)
         rect = self.rect()
         paint_chevron(painter, QPointF(rect.right() - d.SPACE_M - 1, rect.center().y() + 0.5),

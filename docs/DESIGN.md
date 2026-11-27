@@ -119,3 +119,27 @@ choices are marked (Frank):
 - Every button shows keyboard focus with an accent border.
 - An empty draft greys out Copy all and Clean up as well as Copy & Clear.
 - Settings says "Changes are saved when you close Settings." beside Close.
+
+After round 2 of the design review (2026-11-27):
+
+- **The dock always uses two rows**: Record, Copy & Clear, Copy all; then the
+  purpose, Clean up, Revert and versions. One row never fit within the dock's
+  maximum width, and Record kept changing rank between layouts.
+- The status strip has equal padding above and below; its progress bar is
+  drawn inside the bottom padding, so the strip never changes height.
+- With Dogspeak in front, "No speech detected" and "Recording cancelled" show
+  in the notice bar (there is no pill then). A finished Clean up says its
+  suggestions replace the earlier ones.
+- "Ready · Ctrl+Alt+R" in the status strip is a link to Settings, at the
+  shortcut. The shortcut field says how to change it.
+- The microphone list ends a long name in "…" and names the full choice in
+  its tooltip. Below 600 px it shows only its glyph, and New moves into ☰,
+  so Drafts can stay in the top bar.
+- Undo and Redo in ☰ follow the draft's history and are off while Clean up
+  has the draft locked.
+- Tab follows the window top to bottom: header, draft, dock, panel.
+- Filled and pressed-in buttons show focus with a 2 px border.
+- A model Settings suggests is selected when you click into it, so typing
+  replaces it. The Model hint no longer names a provider's model.
+- The setup banner can be dismissed with ✕. Banner and notice are centred
+  like the strip and dock, at most as wide.

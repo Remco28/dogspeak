@@ -39,7 +39,7 @@ CHEVRON = 9               # width of the drawn chevron on menus and lists
 CHEVRON_ROOM = 28         # right padding that keeps text clear of it
 RECORD_WIDTH = 96
 DOCK_COMPACT = 560        # below this stage width Revert lives in the versions menu
-DOCK_ONE_ROW = 900        # below this stage width the dock uses two rows
+
 HEADER_COMPACT = 600      # below this window width New and Drafts move into ☰ only
 PANEL_NARROW = 240        # the Suggestions panel at half a laptop screen
 WATERMARK = 132           # the faint dog in an empty draft
@@ -211,6 +211,9 @@ def stylesheet(dark=False):
         color: {p['ink']};
         font-weight: 600;
     }}
+    QLabel#heroStatus[link="true"]:hover {{
+        text-decoration: underline;
+    }}
     QLabel#heroStatus[error="true"] {{
         color: {p['danger']};
     }}
@@ -326,8 +329,19 @@ def stylesheet(dark=False):
         border-color: {p['ink']};
     }}
     QPushButton#copyClearBtn:hover {{
-        background: {p['muted']};
-        border-color: {p['muted']};
+        background: {'#3A3833' if not dark else '#D6D3CA'};
+        border-color: {'#3A3833' if not dark else '#D6D3CA'};
+    }}
+    QPushButton#cleanBtn:focus, QToolButton#suggestionsToggle:checked:focus {{
+        border: 2px solid {p['ink']};
+        padding: 3px 9px;
+    }}
+    QPushButton#copyClearBtn:focus {{
+        border: 2px solid {p['ext']};
+        padding: 3px 9px;
+    }}
+    QToolButton#flatBtn:focus {{
+        border-color: {p['ext']};
     }}
     QPushButton#copyClearBtn:disabled {{
         background: {p['surface']};
@@ -415,6 +429,9 @@ def stylesheet(dark=False):
     }}
     QMenu::item:selected {{
         background: {p['surface']};
+    }}
+    QMenu::item:disabled {{
+        color: {p['muted']};
     }}
     QMenu::separator {{
         height: 1px;
