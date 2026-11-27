@@ -85,3 +85,37 @@ Frank's notes on 0.4.0 (2026-11-27), applied to the Windows window only for now:
 - **A window too narrow for the draft and the Suggestions panel side by side**
   hides the panel. The Suggestions button then swaps the panel with the draft,
   without changing the saved choice.
+
+After round 1 of the design review (2026-11-27), Windows window only; Frank's
+choices are marked (Frank):
+
+- **Copy & Clear starts a new draft** (Frank). It copies, checks the clipboard,
+  keeps the note in Drafts as it is, and opens a fresh untitled draft. The
+  notice's Undo goes back to the note and removes the fresh draft if it is
+  still empty. The menu's plain **Clear** still empties the draft in place.
+  GTK still empties in place; bring it in line when the Linux window gets
+  this revision.
+- **Dictating into another app also adds the text to the draft** (Frank), and
+  the pill says so: "Copied · paste with Ctrl+V · also in the draft".
+- **The pill shows only while Dogspeak is not the window in front** (Frank);
+  in front, the status strip says the same thing.
+- **Transcribing is amber** in the strip and the pill (Frank); green stays for
+  "saved".
+- **Tab leaves the draft** for the next control; Ctrl+Tab types a tab (Frank).
+- **Half a laptop screen keeps the draft and a narrower Suggestions panel**
+  (`PANEL_NARROW`, Frank). Below that the panel swaps with the draft.
+- A new draft's title field is empty with "Untitled" as its hint, so typing
+  a title replaces nothing. Enter in the title goes to the draft.
+- Undo and Redo are in the ☰ menu with their shortcuts.
+- The dock uses two rows below a stage width of `DOCK_ONE_ROW`; below
+  `DOCK_COMPACT` Revert moves into the versions menu, which always offers
+  "Revert to the previous version". The revert button says "Revert".
+- The status strip keeps the meter's space when idle, so it never changes
+  height; Record and Stop are the same width. Idle it reads "Up to 1:55 per take".
+- Suggestions are notes with an accent rule on the left, not white cards, so
+  they do not look like buttons; only their ✕ acts.
+- The setup banner and the Copied notice are inset, rounded, outlined cards
+  aligned with the status strip and the dock.
+- Every button shows keyboard focus with an accent border.
+- An empty draft greys out Copy all and Clean up as well as Copy & Clear.
+- Settings says "Changes are saved when you close Settings." beside Close.

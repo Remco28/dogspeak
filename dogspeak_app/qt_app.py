@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter,
     QTextCursor, QTextDocument)
@@ -32,7 +32,7 @@ from . import hotkeys, paths
 from . import qt_design as d
 from .controller import Controller, background
 from .qt_cleanup import CleanupView, SettingsDialog
-from .qt_controls import ChevronCombo
+from .qt_controls import ChevronCombo, ElidedLabel
 from .qt_editor import DraftEditor, to_qt
 from .qt_overlay import Pill
 from .ui_values import (
@@ -48,6 +48,7 @@ APP_ID = 'io.github.Remco28.Dogspeak'
 APP_MUTEX = 'io.github.Remco28.Dogspeak.Running'
 log = logging.getLogger('dogspeak')
 IN_WINDOW_SHORTCUT = 'Ctrl+Shift+R'
+UNTITLED = 'Untitled'  # a new draft's stored title; shown as the field's placeholder
 AUDIO_FILTER = 'Audio files (*.wav *.flac *.ogg *.mp3);;All files (*)'
 
 
@@ -73,15 +74,13 @@ class TapeMeter(QWidget):
         self.setFixedHeight(d.METER_HEIGHT)
         self.mode = 'hidden'
         self.fraction = 0.0
-        self.phase = 0.0
-        self.hide()
+        self.phase = 0.0  # always takes its space, so the strip never changes height
 
     def set_state(self, mode, fraction=None, phase=0.0):
         self.mode = mode
         if fraction is not None:
             self.fraction = max(0.0, min(1.0, float(fraction)))
         self.phase = phase % 1.0
-        self.setVisible(mode != 'hidden')
         self.update()
 
     def paintEvent(self, _event):
@@ -157,6 +156,7 @@ class DraftsDialog(QDialog):
         self.rows = QListWidget()
         self.rows.setAccessibleName('Drafts')
         self.rows.setSpacing(2)
+        self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.rows.itemActivated.connect(self._open)
         self.rows.itemClicked.connect(self._open)
         layout.addWidget(self.rows)
@@ -171,26 +171,23 @@ class DraftsDialog(QDialog):
         line.setContentsMargins(d.SPACE_S, d.SPACE_S, d.SPACE_XS, d.SPACE_S)
         text = QVBoxLayout()
         text.setSpacing(2)
-        title = QLabel(draft.title or 'Untitled')
-        title.setTextFormat(Qt.PlainText)
+        title = ElidedLabel(draft.title or 'Untitled')
         bold = title.font()
         bold.setBold(True)
         title.setFont(bold)
-        preview = QLabel(draft.content.replace('\n', ' ')[:100] or 'Empty draft')
-        preview.setTextFormat(Qt.PlainText)
+        preview = ElidedLabel(' '.join(draft.content.split())[:300] or 'Empty draft')
         preview.setProperty('muted', True)
         text.addWidget(title)
         text.addWidget(preview)
         line.addLayout(text, 1)
         delete = QToolButton()
-        delete.setObjectName('flatBtn')
         delete.setText('Delete')
         delete.setToolTip('Delete draft')
         delete.setAccessibleName(f'Delete {draft.title or "Untitled"}')
         delete.setCursor(Qt.PointingHandCursor)
         delete.clicked.connect(lambda _=False, dr=draft, it=item: self.main.confirm_delete(dr, it, self))
         line.addWidget(delete)
-        item.setSizeHint(row.sizeHint())
+        item.setSizeHint(QSize(0, row.sizeHint().height()))
         self.rows.setItemWidget(item, row)
 
     def _open(self, item):
@@ -222,6 +219,7 @@ class ScratchpadWindow(QMainWindow):
         self.save_timer.timeout.connect(self._autosave)
 
         self.editor = DraftEditor()
+        self.editor.setTabChangesFocus(True)  # Ctrl+Tab types a tab (DraftEditor)
         self.cleanup_view = CleanupView(self, cleanup)
         self._build_actions()
 
@@ -306,6 +304,8 @@ class ScratchpadWindow(QMainWindow):
             ('toggle-recording', 'Record', self.toggle_recording, IN_WINDOW_SHORTCUT),
             ('clean-up', 'Clean up', lambda: self.cleanup.start(), 'Ctrl+Shift+L'),
             ('settings', 'Settings…', self.show_settings, 'Ctrl+,'),
+            ('undo', 'Undo', lambda: self.editor.undo(), 'Ctrl+Z'),
+            ('redo', 'Redo', lambda: self.editor.redo(), 'Ctrl+Y'),
             ('move-line-up', 'Move line up', lambda: self.editor.move_lines(False), 'Alt+Up'),
             ('move-line-down', 'Move line down', lambda: self.editor.move_lines(True), 'Alt+Down'),
             ('import-audio', 'Import audio file…', self.import_audio_dialog, None),
@@ -339,12 +339,13 @@ class ScratchpadWindow(QMainWindow):
 
         self.title_entry = QLineEdit()
         self.title_entry.setObjectName('titleEntry')
-        self.title_entry.setPlaceholderText('Draft title')
+        self.title_entry.setPlaceholderText(UNTITLED)
         self.title_entry.setToolTip('Draft title')
         self.title_entry.setAccessibleName('Draft title')
         self.title_entry.setMinimumWidth(90)
         self.title_entry.setMaximumWidth(280)
         self.title_entry.textEdited.connect(lambda _t: self._changed(title=True))
+        self.title_entry.returnPressed.connect(self.editor.setFocus)
         row.addWidget(self.title_entry, 1)
 
         self.new_button = self._tool('New', 'New draft (Ctrl+N)', 'new-draft')
@@ -360,7 +361,7 @@ class ScratchpadWindow(QMainWindow):
         self.microphone.setToolTip('Microphone')
         self.microphone.setAccessibleName('Microphone')
         self.microphone.setMinimumWidth(150)
-        self.microphone.setMaximumWidth(220)
+        self.microphone.setMaximumWidth(260)
         self.microphone.currentIndexChanged.connect(self._microphone_changed)
         row.addWidget(self.microphone)
 
@@ -368,6 +369,9 @@ class ScratchpadWindow(QMainWindow):
 
         menu = QMenu(self)
         for name in ('new-draft', 'open-draft'):
+            menu.addAction(self.actions_by_name[name])
+        menu.addSeparator()
+        for name in ('undo', 'redo'):
             menu.addAction(self.actions_by_name[name])
         menu.addSeparator()
         for name in ('copy-all', 'copy-clear', 'clear'):
@@ -440,7 +444,7 @@ class ScratchpadWindow(QMainWindow):
         vbox.addWidget(self.tape_meter)
 
         outer.addStretch(1)
-        outer.addWidget(self.hero_strip, 100)
+        outer.addWidget(self.hero_strip, 10000)  # flush with the 12 px edge until its max width
         outer.addStretch(1)
         return wrap
 
@@ -475,6 +479,7 @@ class ScratchpadWindow(QMainWindow):
         self.record_button.setAccessibleName('Record')
         self.record_button.setCursor(Qt.PointingHandCursor)
         self.record_button.setMinimumHeight(d.CONTROL_HEIGHT)
+        self.record_button.setMinimumWidth(d.RECORD_WIDTH)  # Record and Stop, same width
         self.record_button.clicked.connect(lambda: self.perform(self.toggle_recording))
 
         self.dock_div1 = QFrame()
@@ -489,13 +494,13 @@ class ScratchpadWindow(QMainWindow):
         self.copy_clear_button.setCursor(Qt.PointingHandCursor)
         self.copy_clear_button.clicked.connect(lambda: self.actions_by_name['copy-clear'].trigger())
 
-        self.copy_all_button = self._tool('Copy', 'Copy the whole draft (Ctrl+Shift+C)', 'copy-all')
+        self.copy_all_button = self._tool('Copy all', 'Copy the whole draft (Ctrl+Shift+C)', 'copy-all')
 
         self.dock_vbox.addWidget(self.dock_row1_widget)
         self.dock_vbox.addWidget(self.dock_row2_widget)
 
         outer.addStretch(1)
-        outer.addWidget(self.dock, 100)
+        outer.addWidget(self.dock, 10000)
         outer.addStretch(1)
         return wrap
 
@@ -510,7 +515,9 @@ class ScratchpadWindow(QMainWindow):
         """Switch cleanly between single-row wide dock and two-row narrow dock."""
         total_w = self.width() if width is None else width
         view = self.cleanup_view
-        room = total_w - d.PANEL_WIDTH >= d.MIN_WINDOW_WIDTH
+        panel_width = (d.PANEL_WIDTH if total_w - d.PANEL_WIDTH >= d.MIN_WINDOW_WIDTH
+                       else d.PANEL_NARROW)
+        room = total_w - panel_width >= d.MIN_WINDOW_WIDTH
         if room:
             self.panel_swapped = False
             show_panel, show_stage = view.panel_wanted, True
@@ -518,26 +525,29 @@ class ScratchpadWindow(QMainWindow):
             # No room for both: the panel makes way, and the Suggestions button
             # swaps it with the draft instead. The saved choice stays as it was.
             show_panel, show_stage = self.panel_swapped, not self.panel_swapped
-        panel_w = d.PANEL_WIDTH if show_panel and show_stage else 0
+        panel_w = panel_width if show_panel and show_stage else 0
         stage_w = total_w - panel_w
-        narrow_header = total_w < d.NARROW_BREAKPOINT
-        narrow_dock = stage_w < d.NARROW_BREAKPOINT
-        state = (narrow_header, narrow_dock, show_panel, show_stage)
+        narrow_header = total_w < d.HEADER_COMPACT
+        narrow_dock = stage_w < d.DOCK_ONE_ROW
+        view.compact = stage_w < d.DOCK_COMPACT
+        state = (narrow_header, narrow_dock, show_panel, show_stage, panel_width, view.compact)
         if state == self._narrow:
             return
         self._narrow = state
         view.panel.setVisible(show_panel)
         view.panel_button.setChecked(show_panel)
+        view.revert_button.setVisible(not self.controller.closed and not view.compact
+                                      and bool(view.cleanup.versions()))
         self.stage.setVisible(show_stage)
         if show_stage:
-            view.panel.setFixedWidth(d.PANEL_WIDTH)
+            view.panel.setFixedWidth(panel_width)
         else:
             view.panel.setMinimumWidth(0)
             view.panel.setMaximumWidth(16777215)
         self.new_button.setVisible(not narrow_header)
         self.open_button.setVisible(not narrow_header)
         self.microphone.setMinimumWidth(105 if narrow_header else 150)
-        self.microphone.setMaximumWidth(150 if narrow_header else 220)
+        self.microphone.setMaximumWidth(150 if narrow_header else 260)
 
         self._clear_layout(self.dock_row1)
         self._clear_layout(self.dock_row2)
@@ -770,8 +780,9 @@ class ScratchpadWindow(QMainWindow):
                 document.setPlainText(draft.content)
                 self.editor.format_document(document)
                 document.setUndoRedoEnabled(True)
-            if self.title_entry.text() != draft.title:
-                self.title_entry.setText(draft.title)
+            shown_title = '' if draft.title == UNTITLED else draft.title
+            if self.title_entry.text() != shown_title:
+                self.title_entry.setText(shown_title)
                 self.title_entry.setCursorPosition(0)
         finally:
             self.rendering = False
@@ -882,7 +893,7 @@ class ScratchpadWindow(QMainWindow):
             timer_text = ''
         else:
             self._set_hero_tone('ready', 'STANDBY', 'ready')
-            timer_text = f'{MAX_RECORDING_LABEL} / take'
+            timer_text = f'Up to {MAX_RECORDING_LABEL} per take'
 
         self.status_label.setText(message)
         is_error = c.state == 'error' and not (recording or cleanup.busy)
@@ -964,6 +975,10 @@ class ScratchpadWindow(QMainWindow):
         for name in ('copy-clear', 'clear'):
             self.actions_by_name[name].setEnabled(enabled)
         self.copy_clear_button.setEnabled(enabled)
+        has_text = bool(self.editor.text())
+        self.actions_by_name['copy-all'].setEnabled(has_text)
+        self.copy_all_button.setEnabled(has_text)
+        self.cleanup_view.clean_button.setEnabled(self.cleanup.can_start() and has_text)
 
     def clear_text(self, copied=False):
         """Empty the draft's text as one undo step; the title, transcripts and versions stay."""
@@ -1000,7 +1015,24 @@ class ScratchpadWindow(QMainWindow):
         if copied is None or copied.replace('\r\n', '\n') != text:
             self.show_notice('Clipboard could not be verified. Text kept.')
             return False
-        return self.clear_text(copied=True)
+        # The copied note stays in Drafts as it is; the next note starts fresh
+        # (Frank, 2026-11-27). Undo goes back to it.
+        c = self.controller
+        kept = c.draft.id
+        c.new_draft()
+        fresh = c.draft.id
+        self.editor.setFocus()
+
+        def back():
+            c.open_draft(kept)
+            empty = c.store.get_draft(fresh)
+            if not empty.content and empty.title == UNTITLED:
+                c.delete_draft(fresh)
+            self.editor.setFocus()
+        self.show_notice('Copied. The note is kept in Drafts.', 'Undo',
+                         lambda: self.perform(back))
+        self._update_clear_actions()
+        return True
 
     def import_audio_dialog(self):
         path, _filter = QFileDialog.getOpenFileName(self, 'Import audio file', str(Path.home()),
@@ -1072,6 +1104,8 @@ class ScratchpadWindow(QMainWindow):
 
     def _overlay_target(self):
         c = self.controller
+        if c.focused():
+            return None  # the status strip says it; the pill is for other apps
         if c.recording:
             elapsed = max(0.0, c.clock() - c.recording_job['started_at'])
             elapsed_int = int(elapsed)
@@ -1098,7 +1132,8 @@ class ScratchpadWindow(QMainWindow):
             if c.state == 'error':
                 self._overlay_flash('error', c.message, '', 4000)
             elif c.outcome == 'saved':
-                hint = 'Copied · paste with Ctrl+V' if self._copied else 'Added to the draft'
+                hint = ('Copied · paste with Ctrl+V · also in the draft' if self._copied
+                        else 'Added to the draft')
                 self._overlay_flash('saved', 'Saved', hint, 2000)
             elif c.outcome == 'empty':
                 self._overlay_flash('info', 'No speech detected', '', 2000)

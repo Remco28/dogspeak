@@ -37,6 +37,11 @@ CONTROL_HEIGHT = 30
 ICON = 16
 CHEVRON = 9               # width of the drawn chevron on menus and lists
 CHEVRON_ROOM = 28         # right padding that keeps text clear of it
+RECORD_WIDTH = 96
+DOCK_COMPACT = 560        # below this stage width Revert lives in the versions menu
+DOCK_ONE_ROW = 900        # below this stage width the dock uses two rows
+HEADER_COMPACT = 600      # below this window width New and Drafts move into ☰ only
+PANEL_NARROW = 240        # the Suggestions panel at half a laptop screen
 WATERMARK = 132           # the faint dog in an empty draft
 WATERMARK_OPACITY = 0.09
 RADIUS_SMALL = RADIUS_CONTROL
@@ -149,8 +154,8 @@ def stylesheet(dark=False):
         border-color: {p['warn']};
     }}
     QFrame#heroStrip[tone="transcribing"] {{
-        background: {p['local_soft']};
-        border-color: {p['local']};
+        background: {p['warn_soft']};
+        border-color: {p['warn']};
     }}
     QFrame#heroStrip[tone="llm"] {{
         background: {p['ext_soft']};
@@ -187,9 +192,9 @@ def stylesheet(dark=False):
         border-color: {p['warn']};
     }}
     QLabel#stateLamp[lamp="transcribing"] {{
-        background: {p['local']};
-        color: {p['accent_ink']};
-        border-color: {p['local']};
+        background: {p['warn']};
+        color: {p['warn_ink']};
+        border-color: {p['warn']};
     }}
     QLabel#stateLamp[lamp="llm"] {{
         background: {p['ext']};
@@ -259,6 +264,9 @@ def stylesheet(dark=False):
     QPushButton:hover, QToolButton:hover {{
         background: {p['canvas']};
         border-color: {p['ink']};
+    }}
+    QPushButton:focus, QToolButton:focus {{
+        border-color: {p['ext']};
     }}
     QPushButton:pressed, QToolButton:pressed {{
         background: {p['surface']};
@@ -370,19 +378,28 @@ def stylesheet(dark=False):
         border-radius: {RADIUS_CARD}px;
         background: {p['elevated']};
     }}
+    QFrame#suggestion {{
+        border: none;
+        border-left: 3px solid {p['ext']};
+        background: transparent;
+    }}
 
     /* Banner & Notice */
+    QFrame#banner, QFrame#notice {{
+        margin: {SPACE_S}px {SPACE_M}px 0 {SPACE_M}px;
+        border-radius: {RADIUS_STRIP}px;
+    }}
     QFrame#banner {{
         background: {p['warn_soft']};
-        border-bottom: 1px solid {p['warn']};
+        border: 1px solid {p['warn']};
     }}
     QFrame#banner[error="true"] {{
         background: {p['danger_soft']};
-        border-bottom: 1px solid {p['danger']};
+        border: 1px solid {p['danger']};
     }}
     QFrame#notice {{
         background: {p['local_soft']};
-        border-top: 1px solid {p['local']};
+        border: 1px solid {p['local']};
     }}
 
     /* Menus, Lists & Settings */

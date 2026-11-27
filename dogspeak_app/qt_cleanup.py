@@ -4,7 +4,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+    QApplication, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
     QKeySequenceEdit, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy,
     QToolButton, QVBoxLayout, QWidget)
 
@@ -38,6 +38,7 @@ class CleanupView:
     def __init__(self, window, cleanup):
         self.window, self.cleanup = window, cleanup
         self.updating = False
+        self.compact = False  # a narrow dock: Revert moves into the versions menu
         cleanup.on_change = self.refresh
         cleanup.on_replace = window.replace_text
 
@@ -72,11 +73,14 @@ class CleanupView:
         self.clean_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.clean_button.setCursor(Qt.PointingHandCursor)
         self.clean_button.setToolTip('Clean up this draft with your configured model (Ctrl+Shift+L)')
-        self.clean_button.clicked.connect(lambda: window.perform(cleanup.start))
+        # The button greys out while Clean up runs, which would hand the keyboard
+        # to the next control (a suggestion's ✕); keep it in the draft instead.
+        self.clean_button.clicked.connect(
+            lambda: (window.editor.setFocus(), window.perform(cleanup.start)))
         bar.addWidget(self.clean_button)
 
-        self.revert_button = QPushButton('↶')
-        self.revert_button.setToolTip('Revert to previous version')
+        self.revert_button = QPushButton('Revert')
+        self.revert_button.setToolTip('Go back to the previous version')
         self.revert_button.setAccessibleName('Revert')
         self.revert_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.revert_button.setCursor(Qt.PointingHandCursor)
@@ -144,7 +148,6 @@ class CleanupView:
         title.setFont(font)
         head.addWidget(title, 1)
         hide = QToolButton()
-        hide.setObjectName('flatBtn')
         hide.setText('Hide')
         hide.setCursor(Qt.PointingHandCursor)
         hide.clicked.connect(lambda: self.show_panel(False))
@@ -186,13 +189,19 @@ class CleanupView:
         menu.clear()
         versions = self.cleanup.versions()
         current = self.cleanup.current_index()
-        menu.addSection('Versions of this draft (last 20 kept)')
+        menu.addAction('Versions of this draft (last 20 kept)').setEnabled(False)
+        menu.addSeparator()
+        if current:
+            menu.addAction('Revert to the previous version',
+                           lambda: self.window.perform(self.cleanup.revert))
+            menu.addSeparator()
         if not versions:
             menu.addAction('Clean up saves a version first').setEnabled(False)
         for index in reversed(range(len(versions))):
             version = versions[index]
-            text = (f'Version {index + 1}' + ('  (showing)' if index == current else '')
-                    + f'  ·  {version["label"]} · {_time(version["created_at"])}')
+            parts = [f'Version {index + 1}' + (' (showing)' if index == current else ''),
+                     version['label'], _time(version['created_at'])]
+            text = ' · '.join(part for part in parts if part)
             menu.addAction(text, lambda i=index: self.window.perform(
                 lambda: self.cleanup.show_version(i)))
 
@@ -207,6 +216,7 @@ class CleanupView:
 
     def show_panel(self, shown):
         window = self.window
+        before = QApplication.focusWidget() or window.focusWidget()
         if window.stage.isHidden() or (shown and window.width() - d.PANEL_WIDTH
                                               < d.MIN_WINDOW_WIDTH):
             window.panel_swapped = shown  # narrow window: swap with the draft
@@ -214,6 +224,13 @@ class CleanupView:
             self.panel_wanted = shown
             self.cleanup.store.set_setting('suggestions_panel', '1' if shown else '0')
         window._apply_responsive_layout()
+        # A hidden button gives its focus to the next field, the title, where the next
+        # key would replace it. Go to the draft instead, or the Suggestions button.
+        now = QApplication.focusWidget() or window.focusWidget()
+        if now is window.title_entry and before is not window.title_entry or (
+                before is not None and before.isHidden()) or (
+                before is not None and not before.isVisibleTo(window) and window.isVisible()):
+            (window.editor if not window.stage.isHidden() else self.panel_button).setFocus()
 
     def refresh(self):
         c, cleanup, window = self.window.controller, self.cleanup, self.window
@@ -225,13 +242,13 @@ class CleanupView:
             self.purpose.setText(cleanup.purpose)
             self.updating = False
         self.clean_button.setText('Cleaning up…' if cleanup.busy else 'Clean up')
-        self.clean_button.setEnabled(cleanup.can_start())
+        self.clean_button.setEnabled(cleanup.can_start() and bool(window.editor.text()))
         versions = cleanup.versions()
         current = cleanup.current_index()
         has_versions = bool(versions)
         self.version_menu.setText(
             f'Version {current + 1} of {len(versions)}' if has_versions else 'No versions yet')
-        self.revert_button.setVisible(has_versions)
+        self.revert_button.setVisible(has_versions and not self.compact)
         self.version_menu.setVisible(has_versions)
         self.revert_button.setEnabled(bool(current) and not busy_here)
         self.version_menu.setEnabled(has_versions and not busy_here)
@@ -243,7 +260,7 @@ class CleanupView:
                 item.widget().deleteLater()
         for index, text in suggestions:
             card = QFrame()
-            card.setObjectName('card')
+            card.setObjectName('suggestion')  # a note, not a button: only ✕ acts
             row = QHBoxLayout(card)
             row.setContentsMargins(d.SPACE_M, d.SPACE_S, d.SPACE_XS, d.SPACE_S)
             body = QLabel(text)
@@ -264,7 +281,7 @@ class CleanupView:
         self.panel_button.setText(f'Suggestions  {len(suggestions)}')
         self.suggestion_empty.setVisible(not suggestions)
         self.suggestion_empty.setText(
-            'Press Clean up to get suggestions.' if version_id is None
+            'Clean up adds suggestions here.' if version_id is None
             else 'All dismissed. A new clean up brings fresh ones.')
         problem = cleanup.problem
         self.banner.setVisible(bool(problem))
@@ -316,6 +333,7 @@ class SettingsDialog(QDialog):
         self.key.setPlaceholderText('Loading…')
         form.addRow('API key', self.key)
         self.model = QLineEdit(config['model'])
+        self.model.setPlaceholderText('For example claude-sonnet-5-5')
         form.addRow('Model', self.model)
         column.addWidget(caption('The key is kept in Windows Credential Manager, not in '
                                  'Dogspeak’s files. OpenRouter model names look like '
@@ -362,7 +380,10 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.close)
-        layout.addWidget(buttons)
+        foot = QHBoxLayout()
+        foot.addWidget(caption('Changes are saved when you close Settings.'), 1)
+        foot.addWidget(buttons)
+        layout.addLayout(foot)
 
         self.provider.currentIndexChanged.connect(self._provider_changed)
         self.address.textChanged.connect(self._address_changed)

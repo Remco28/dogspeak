@@ -79,6 +79,12 @@ class DraftEditor(QPlainTextEdit):
             self._was_empty = empty
             self.viewport().update()
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Tab and event.modifiers() == Qt.ControlModifier:
+            self.insertPlainText('\t')  # Tab moves to the next control
+            return
+        super().keyPressEvent(event)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         if not self.document().isEmpty():

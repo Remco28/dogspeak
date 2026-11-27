@@ -176,6 +176,7 @@ class QtWindowTests(unittest.TestCase):
     def test_recording_shows_the_pill_and_holds_enter_and_esc_until_done(self):
         self.window.show()
         self.ready()
+        self.controller.focused = lambda: False  # recording for another app
         self.window.editor.setPlainText('Hello world')
         self.window.editor.moveCursor(self.window.editor.textCursor().MoveOperation.End)
         self.window.last_edit = float('-inf')  # not typing
@@ -218,7 +219,7 @@ class QtWindowTests(unittest.TestCase):
         self.record_and_transcribe('From elsewhere.')
         self.assertEqual(self.window.editor.text(), 'First line\n\nFrom elsewhere.')
         self.assertEqual(QGuiApplication.clipboard().text(), 'From elsewhere.')
-        self.assertEqual(self.window.pill.hint, 'Copied · paste with Ctrl+V')
+        self.assertEqual(self.window.pill.hint, 'Copied · paste with Ctrl+V · also in the draft')
 
     def test_result_waits_while_typing(self):
         self.window.show()
@@ -239,7 +240,16 @@ class QtWindowTests(unittest.TestCase):
         QApplication.sendEvent(self.window.editor, event)
         self.assertIsNone(self.controller.recording_job)
         self.assertEqual(self.controller.outcome, 'cancelled')
-        self.assertEqual(self.window.pill.title, 'Cancelled')
+        self.assertFalse(self.window.pill.isVisible(), 'the window is in front: no pill')
+
+    def test_the_pill_stays_away_while_dogspeak_is_in_front(self):
+        """The status strip already says it; the pill is for dictating into other apps."""
+        self.ready()
+        self.window.toggle_recording()
+        self.assertFalse(self.window.pill.isVisible())
+        self.controller.focused = lambda: False
+        self.controller.tick()
+        self.assertTrue(self.window.pill.isVisible())
 
     def test_refused_shortcut_from_another_app_explains_on_the_pill(self):
         self.window.toggle_recording()  # still loading
@@ -295,29 +305,29 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn('API key', self.window.cleanup_view.banner_text.text())
         self.assertEqual(self.window.cleanup_view.banner_button.text(), 'Open Settings')
 
-    def test_copy_and_clear_copies_then_clears_as_one_undo_step(self):
-        w = self.window
+    def test_copy_and_clear_copies_keeps_the_note_and_starts_a_new_draft(self):
+        w, c = self.window, self.controller
         w.title_entry.setText('Login bug')
         w._changed(title=True)
         w.editor.setPlainText('line one\nline two')
         w._changed()
+        kept = c.draft.id
         self.assertTrue(w.actions_by_name['copy-clear'].isEnabled())
         w.actions_by_name['copy-clear'].trigger()
         self.assertEqual(QGuiApplication.clipboard().text(), 'line one\nline two')
+        self.assertNotEqual(c.draft.id, kept)
         self.assertEqual(w.editor.text(), '')
-        self.assertEqual(w.title_entry.text(), 'Login bug')
-        self.assertFalse(w.notice.isHidden())
-        self.assertEqual(w.notice_text.text(), 'Copied and cleared')
+        self.assertEqual(w.title_entry.text(), '', 'a fresh, untitled draft')
+        self.assertEqual(w.notice_text.text(), 'Copied. The note is kept in Drafts.')
         self.assertFalse(w.actions_by_name['copy-clear'].isEnabled(), 'nothing left to clear')
-        self.controller.flush()
-        self.assertEqual(self.store.get_draft(self.controller.draft.id).content, '')
-        self.assertEqual(self.store.get_draft(self.controller.draft.id).title, 'Login bug')
-        w.notice_button.click()
+        note = self.store.get_draft(kept)
+        self.assertEqual((note.title, note.content), ('Login bug', 'line one\nline two'))
+        fresh = c.draft.id
+        w.notice_button.click()  # Undo: back to the note, and the empty draft goes
+        self.assertEqual(c.draft.id, kept)
         self.assertEqual(w.editor.text(), 'line one\nline two')
         self.assertTrue(w.notice.isHidden())
-        w.actions_by_name['copy-clear'].trigger()
-        w.editor.undo()  # Ctrl+Z also brings it back
-        self.assertEqual(w.editor.text(), 'line one\nline two')
+        self.assertNotIn(fresh, [d.id for d in self.store.list_drafts()])
 
     def test_clear_leaves_the_clipboard_and_typing_removes_the_undo(self):
         w = self.window
@@ -382,6 +392,66 @@ class QtWindowTests(unittest.TestCase):
         view.panel_button.click()
         self.assertFalse(view.panel.isHidden())
 
+    def test_hiding_the_suggestions_does_not_hand_the_keyboard_to_the_title(self):
+        """The next key would replace the title (round 1 of the design review)."""
+        self.window.show()
+        self.window.title_entry.setText('Bug report')
+        from PySide6.QtWidgets import QToolButton
+        view = self.window.cleanup_view
+        hide = next(b for b in view.panel.findChildren(QToolButton) if b.text() == 'Hide')
+        self.window.activateWindow()
+        QApplication.processEvents()
+        hide.setFocus()
+        QApplication.processEvents()
+        hide.click()
+        QApplication.processEvents()
+        self.assertTrue(view.panel.isHidden())
+        self.assertIsNot(self.window.focusWidget(), self.window.title_entry)
+
+    def test_a_new_draft_has_an_empty_title_with_untitled_as_its_hint(self):
+        self.assertEqual(self.window.title_entry.text(), '')
+        self.assertEqual(self.window.title_entry.placeholderText(), 'Untitled')
+        self.window.title_entry.textEdited.emit('Monday')
+        self.window.title_entry.setText('Monday')
+        self.window.title_entry.textEdited.emit('Monday')
+        self.controller.flush()
+        self.assertEqual(self.store.get_draft(self.controller.draft.id).title, 'Monday')
+
+    def test_an_empty_draft_greys_out_copy_and_clean_up(self):
+        self.ready()
+        w = self.window
+        self.assertFalse(w.copy_all_button.isEnabled())
+        self.assertFalse(w.cleanup_view.clean_button.isEnabled())
+        w.editor.setPlainText('Some words')
+        self.assertTrue(w.copy_all_button.isEnabled())
+        self.assertTrue(w.cleanup_view.clean_button.isEnabled())
+
+    def test_tab_leaves_the_draft_and_ctrl_tab_types_a_tab(self):
+        self.window.show()
+        editor = self.window.editor
+        editor.setFocus()
+        QApplication.sendEvent(editor, QKeyEvent(QEvent.KeyPress, Qt.Key_Tab, Qt.ControlModifier))
+        self.assertEqual(editor.text(), '\t')
+        self.assertTrue(editor.tabChangesFocus())
+
+    def test_undo_and_redo_are_in_the_main_menu(self):
+        names = [a.text() for a in self.window.menu_button.menu().actions()]
+        self.assertIn('Undo', names)
+        self.assertIn('Redo', names)
+        editor = self.window.editor
+        editor.setPlainText('')
+        editor.insertPlainText('kept')
+        self.window.actions_by_name['undo'].trigger()
+        self.assertEqual(editor.text(), '')
+
+    def test_half_a_laptop_screen_keeps_the_draft_and_a_narrower_panel(self):
+        view = self.window.cleanup_view
+        self.window.resize(683, 700)
+        self.window._apply_responsive_layout(683)
+        self.assertFalse(view.panel.isHidden())
+        self.assertFalse(self.window.stage.isHidden())
+        self.assertEqual(view.panel.width() if view.panel.width() else view.panel.maximumWidth(), 240)
+
     def test_a_narrow_window_swaps_the_suggestions_with_the_draft(self):
         """Side by side, both would be cut off below the draft's minimum width."""
         view = self.window.cleanup_view
@@ -439,16 +509,17 @@ class QtWindowTests(unittest.TestCase):
 
     def test_hero_strip_surfaces_loading_on_air_cap_and_external_llm(self):
         w = self.window
-        # Model loading shows WARMING UP lamp, puppy mascot and meter
+        self.controller.focused = lambda: False  # the pill checks below are for other apps
+        # Model loading shows the WARMING UP lamp and the meter
         self.assertEqual(w.state_lamp.text(), 'WARMING UP')
-        self.assertFalse(w.tape_meter.isHidden())
+        self.assertNotEqual(w.tape_meter.mode, 'hidden')
         self.assertEqual(w.tape_meter.mode, 'loading')
 
-        # Ready shifts to STANDBY with 1:55/take hardware spec and hides meter
+        # Ready shifts to STANDBY with the per-take limit and blanks the meter
         self.ready()
         self.assertEqual(w.state_lamp.text(), 'STANDBY')
-        self.assertEqual(w.timer_label.text(), '1:55 / take')
-        self.assertTrue(w.tape_meter.isHidden())
+        self.assertEqual(w.timer_label.text(), 'Up to 1:55 per take')
+        self.assertEqual(w.tape_meter.mode, 'hidden')
 
         # Recording shows ON AIR lamp, M:SS / 1:55 readout and filled tape meter
         now = [100.0]

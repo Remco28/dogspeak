@@ -5,7 +5,7 @@ the arrows here are painted by hand, centred, in the text colour.
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QComboBox, QToolButton
+from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QToolButton
 
 from . import paths
 from . import qt_design as d
@@ -87,6 +87,23 @@ class ChevronButton(QToolButton):
         x = rect.center().x() if not self.text() else rect.right() - d.SPACE_M - 1
         paint_chevron(painter, QPointF(x, rect.center().y() + 0.5), _colour(self))
         painter.end()
+
+
+class ElidedLabel(QLabel):
+    """One line of text that ends in … instead of widening its parent."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self.full = text
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setToolTip(text if len(text) > 40 else '')
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        shown = self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(0, self.width()))
+        if shown != self.text():
+            self.setText(shown)
 
 
 def logo_pixmap(size):
