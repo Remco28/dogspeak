@@ -24,7 +24,7 @@ from PySide6.QtGui import (
     QTextCursor, QTextDocument)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextDocumentLayout,
     QPushButton, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
@@ -32,7 +32,7 @@ from . import hotkeys, paths
 from . import qt_design as d
 from .controller import Controller, background
 from .qt_cleanup import PANEL_HINT, PANEL_HINT_SWAPPED, CleanupView, SettingsDialog
-from .qt_controls import ChevronCombo, ElidedLabel, RightAlignedMenu
+from .qt_controls import ChevronCombo, ElidedLabel, RightAlignedMenu, TitleField
 from .qt_editor import DraftEditor, to_qt
 from .qt_overlay import Pill
 from .ui_values import (
@@ -150,7 +150,7 @@ class DraftsDialog(QDialog):
         super().__init__(window)
         self.main = window  # an attribute called window would hide QWidget.window()
         self.setWindowTitle('Open a draft')
-        self.resize(460, 440)
+        self.resize(min(460, max(320, window.width() - 2 * d.SPACE_M)), 440)  # no wider than the window
         layout = QVBoxLayout(self)
         layout.setContentsMargins(d.SPACE_L, d.SPACE_L, d.SPACE_L, d.SPACE_L)
         self.rows = QListWidget()
@@ -160,7 +160,9 @@ class DraftsDialog(QDialog):
         self.rows.itemActivated.connect(self._open)
         self.rows.itemClicked.connect(self._open)
         layout.addWidget(self.rows)
-        for draft in window.controller.store.list_drafts():
+        drafts = window.controller.store.list_drafts()
+        # Empty drafts (Copy & Clear leaves one) go last, so the first row is real writing.
+        for draft in sorted(drafts, key=lambda dr: not dr.content.strip()):
             self._add(draft)
 
     def _add(self, draft):
@@ -313,8 +315,10 @@ class ScratchpadWindow(QMainWindow):
             fell = True
         if not fell or new is self.editor:
             return
-        target = self.editor if not self.stage.isHidden() else self.cleanup_view.panel_button
-        QTimer.singleShot(0, target.setFocus)
+
+        def land():
+            (self.editor if not self.stage.isHidden() else self.cleanup_view.panel_button).setFocus()
+        QTimer.singleShot(0, land)  # after the layout has settled (a swap may still be under way)
 
     # Building
     @staticmethod
@@ -335,7 +339,8 @@ class ScratchpadWindow(QMainWindow):
         """Top to bottom, left to right: header, draft, dock, then the panel."""
         view = self.cleanup_view
         chain = [self.title_entry, self.new_button, self.open_button, self.microphone,
-                 view.panel_button, self.menu_button, self.editor, self.record_button,
+                 view.panel_button, self.menu_button, view.banner_button, self.editor,
+                 self.notice_button, self.record_button,
                  self.copy_clear_button, self.copy_all_button, view.purpose, view.purpose_menu,
                  view.clean_button, view.revert_button, view.version_menu, view.hide_button]
         for first, second in zip(chain, chain[1:]):
@@ -346,7 +351,7 @@ class ScratchpadWindow(QMainWindow):
         for name, text, slot, keys in [
             ('new-draft', 'New draft', lambda: self.controller.new_draft(), 'Ctrl+N'),
             ('open-draft', 'Open a draft…', self.show_drafts, 'Ctrl+O'),
-            ('copy-all', 'Copy all', self.copy_all, 'Ctrl+Shift+C'),
+            ('copy-all', 'Copy all', self.copy_all_and_say, 'Ctrl+Shift+C'),
             ('copy-clear', 'Copy && Clear', self.copy_and_clear, 'Ctrl+Shift+X'),
             ('clear', 'Clear', self.clear_text, None),
             ('toggle-recording', 'Record', self.toggle_recording, IN_WINDOW_SHORTCUT),
@@ -391,7 +396,7 @@ class ScratchpadWindow(QMainWindow):
         row.setContentsMargins(d.SPACE_M, d.SPACE_S, d.SPACE_M, d.SPACE_S)
         row.setSpacing(d.SPACE_S)
 
-        self.title_entry = QLineEdit()
+        self.title_entry = TitleField()
         self.title_entry.setObjectName('titleEntry')
         self.title_entry.setPlaceholderText('Draft title')
         self.title_entry.setToolTip('Draft title')
@@ -601,8 +606,7 @@ class ScratchpadWindow(QMainWindow):
         view.panel.setVisible(show_panel)
         view.panel_button.setChecked(show_panel)
         view.panel_caption.setText(PANEL_HINT if show_stage else PANEL_HINT_SWAPPED)
-        view.revert_button.setVisible(not self.controller.closed and not view.compact
-                                      and bool(view.cleanup.versions()))
+        view.revert_button.setVisible(not view.compact)  # greyed when there is nothing to revert
         self.stage.setVisible(show_stage)
         if show_stage:
             view.panel.setFixedWidth(panel_width)
@@ -1057,6 +1061,10 @@ class ScratchpadWindow(QMainWindow):
     def copy_all(self):
         QGuiApplication.clipboard().setText(self.editor.text())
 
+    def copy_all_and_say(self):
+        self.copy_all()
+        self.show_notice('Copied. Paste it with Ctrl+V.')
+
     def _read_clipboard(self):
         return QGuiApplication.clipboard().text()
 
@@ -1234,8 +1242,8 @@ class ScratchpadWindow(QMainWindow):
             return
         busy = bool(c.recording or (c.state == 'transcribing' and (c.pending or c.recording_job)))
         if busy:
-            if not self._job_seen and self._notice_action is None:
-                self.dismiss_notice()  # an old "cancelled" must not sit under ON AIR
+            if not self._job_seen:
+                self.dismiss_notice()  # an old notice must not sit under ON AIR
             self._job_seen = True
         elif self._job_seen:
             self._job_seen = False

@@ -92,7 +92,7 @@ class CleanupView:
         self.revert_button.clicked.connect(lambda: window.perform(cleanup.revert))
         bar.addWidget(self.revert_button)
 
-        self.version_menu = ChevronButton('No versions yet')
+        self.version_menu = ChevronButton('No versions')
         self.version_menu.setObjectName('versions')
         self.version_menu.setToolTip('Versions of this draft (last 20)')
         self.version_menu.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -185,14 +185,21 @@ class CleanupView:
         self.clean_button.ensurePolished()
         self.clean_button.setMinimumWidth(self.clean_button.sizeHint().width())
         self.clean_button.setText('Clean up')
+        # The versions button keeps one width from "No versions" to "Version 20 of 20".
+        self.version_menu.setText('Version 20 of 20')
+        self.version_menu.ensurePolished()
+        self.version_menu.setFixedWidth(self.version_menu.sizeHint().width())
+        self.version_menu.setText('No versions')
         height = self.clean_button.sizeHint().height()
         for control in (self.purpose, self.purpose_menu, self.clean_button,
                         self.revert_button, self.version_menu):
             control.setFixedHeight(height)
 
     def _dismiss(self, version_id, index):
-        # The ✕ goes away; without this the keyboard would land in the title.
-        self.hide_button.setFocus()
+        # The ✕ goes away: the keyboard goes to the draft, so the next words land there
+        # (to the Hide button when the panel has replaced the draft).
+        window = self.window
+        (window.editor if not window.stage.isHidden() else self.hide_button).setFocus()
         self.cleanup.dismiss(version_id, index)
 
     def can_press(self):
@@ -305,7 +312,7 @@ class CleanupView:
         current = cleanup.current_index()
         has_versions = bool(versions)
         self.version_menu.setText(
-            f'Version {current + 1} of {len(versions)}' if has_versions else 'No versions yet')
+            f'Version {current + 1} of {len(versions)}' if has_versions else 'No versions')
         # Always there (greyed until a Clean up), so nothing in the row moves.
         self.revert_button.setVisible(not self.compact)
         self.version_menu.setVisible(True)
@@ -313,9 +320,9 @@ class CleanupView:
         self.version_menu.setEnabled(has_versions and not busy_here)
         window.set_locked(busy_here)
         version_id, suggestions = cleanup.suggestions()
-        count = len(versions)
+        count = versions[-1]['id'] if versions and 'id' in versions[-1] else len(versions)
         finished = (getattr(self, 'was_busy', False) and not cleanup.busy and not cleanup.problem
-                    and count > getattr(self, 'version_count', count))
+                    and count != getattr(self, 'version_count', count))
         if cleanup.busy and not getattr(self, 'was_busy', False) and window._notice_action is None:
             window.dismiss_notice()
         self.was_busy, self.version_count = bool(cleanup.busy), count
@@ -503,12 +510,16 @@ class SettingsDialog(QDialog):
         if on_shortcut and event.type() == QEvent.Type.FocusIn:
             self.shortcut_before = self.shortcut.keySequence()
         if (on_shortcut and event.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride)
-                and event.key() == Qt.Key_Escape and not event.modifiers()):
+                and event.key() == Qt.Key_Escape):  # with or without Ctrl, Alt, Shift
             # Escape leaves, as everywhere else; it is never captured as the shortcut.
             if event.type() == QEvent.Type.KeyPress:
                 self.shortcut.setKeySequence(self.shortcut_before)
                 self.close()
             event.accept()
+            return True
+        if (on_shortcut and event.type() == QEvent.Type.KeyPress and not event.modifiers()
+                and event.key() in (Qt.Key_Backspace, Qt.Key_Delete)):
+            self.shortcut.clear()  # Backspace and Delete clear it; they are never the shortcut
             return True
         if (watched is self.model and event.type() == QEvent.Type.FocusIn
                 and getattr(self, 'model_suggested', False)):

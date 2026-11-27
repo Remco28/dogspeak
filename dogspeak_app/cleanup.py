@@ -51,6 +51,12 @@ class Cleanup:
                 return needs_key
         return not base_url.startswith(('http://localhost', 'http://127.0.0.1'))
 
+    def _key_saved(self, url):
+        try:
+            return bool(self.credentials.get(url))
+        except Exception:
+            return False
+
     def provider_name(self):
         return llm.provider_name(self.config()['base_url'])
 
@@ -92,7 +98,10 @@ class Cleanup:
             return False
         c.flush()
         if not c.content.strip():
-            self.problem = ('failed', 'There is nothing to clean up yet')
+            if self.needs_key(config['base_url']) and not self._key_saved(config['base_url']):
+                self.problem = ('setup', 'Clean up needs an API key')  # say the real gap first
+            else:
+                self.problem = ('failed', 'There is nothing to clean up yet')
             self.on_change()
             return False
         self.set_purpose(self.purpose, remember=True)

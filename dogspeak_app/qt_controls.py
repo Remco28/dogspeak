@@ -6,7 +6,8 @@ the arrows here are painted by hand, centred, in the text colour.
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QMenu, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton)
+    QComboBox, QLabel, QLineEdit, QMenu, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter,
+    QToolButton)
 
 from . import paths
 from . import qt_design as d
@@ -133,6 +134,49 @@ class RightAlignedMenu(QMenu):
         if self.anchor is not None:
             right = self.anchor.mapToGlobal(self.anchor.rect().bottomRight())
             self.move(right.x() - self.width() + 1, self.y())
+
+
+def paint_pencil(painter, centre, colour):
+    """A small pencil, the mark for "you can type here"."""
+    x, y = centre.x(), centre.y()
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor(colour), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.drawLine(QPointF(x - 4.5, y + 4.5), QPointF(x + 3, y - 3))      # body
+    painter.drawLine(QPointF(x + 1.5, y - 4.5), QPointF(x + 4.5, y - 1.5))  # end
+    painter.drawLine(QPointF(x - 4.5, y + 4.5), QPointF(x - 3.5, y + 1.5))  # tip
+    painter.restore()
+
+
+class TitleField(QLineEdit):
+    """The draft's title: a pencil says it can be edited, and the first click selects it
+    all, so typing renames."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTextMargins(0, 0, d.ICON + d.SPACE_XS, 0)
+        self._select_on_click = False
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if event.reason() == Qt.MouseFocusReason:
+            self._select_on_click = True
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if self._select_on_click and not self.hasSelectedText():
+            self.selectAll()
+        self._select_on_click = False
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.hasFocus():
+            return
+        painter = QPainter(self)
+        rect = self.rect()
+        paint_pencil(painter, QPointF(rect.right() - d.SPACE_M - 2, rect.center().y()),
+                     _colour(self, muted=True))
+        painter.end()
 
 
 def logo_pixmap(size):

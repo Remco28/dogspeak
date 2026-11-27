@@ -276,7 +276,7 @@ def stylesheet(dark=False):
     }}
     QPushButton:disabled, QToolButton:disabled {{
         color: {p['muted']};
-        background: {p['surface']};
+        background: transparent;
         border-color: {p['border']};
     }}
     QToolButton#flatBtn {{
@@ -375,6 +375,18 @@ def stylesheet(dark=False):
         width: {CHEVRON_ROOM}px;
     }}
     QComboBox[chevron="true"]::down-arrow {{ image: none; width: 0; height: 0; }}
+    QToolTip {{
+        background: {p['ink']};
+        color: {p['canvas']};
+        border: none;
+        padding: 4px 7px;
+        border-radius: {RADIUS_CONTROL}px;
+    }}
+    QComboBox QAbstractItemView::item {{
+        padding: 5px 10px;
+        min-height: 18px;
+        border-radius: {RADIUS_CONTROL}px;
+    }}
     QComboBox QAbstractItemView {{
         background: {p['elevated']};
         color: {p['ink']};

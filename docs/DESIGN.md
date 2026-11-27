@@ -162,3 +162,20 @@ After round 3 of the design review (2026-11-27):
 - The ☰ menu opens leftwards, into the window.
 - Words: "ON THIS PC" while transcribing; "the speech model", not "Bark";
   "This draft is kept in Drafts", shown for 10 s.
+
+After round 4 of the design review (2026-11-27):
+
+- The title box shows a pencil when it is not being edited, and the first click
+  selects the whole title, so typing renames the draft.
+- Dismissing a suggestion leaves the keyboard in the draft.
+- Empty drafts list last in Drafts; the Drafts box is never wider than the window.
+- Any notice goes when the next take starts, the "Copied" one with Undo too.
+- Copy all confirms with "Copied. Paste it with Ctrl+V."
+- With a provider chosen but no key, Clean up asks for the key, even on an empty draft.
+- The versions button keeps one width ("No versions" up to "Version 20 of 20"),
+  so the purpose arrow never moves; "Clean up done" compares the newest version,
+  so it shows at the 20-version limit too.
+- Tooltips are dark ink on paper, in both themes; drop-down rows are padded like
+  menu rows; greyed buttons lose their fill, so they read as off in dark mode too.
+- Escape, with or without other keys, is never captured as the shortcut;
+  Backspace and Delete clear the field.

@@ -545,6 +545,53 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn(action, self.window.editor.actions())
         self.assertNotIn(action, self.window.actions())
 
+    def test_hide_in_a_narrow_window_gives_the_keyboard_back_to_the_draft(self):
+        from PySide6.QtWidgets import QToolButton
+        w, view = self.window, self.window.cleanup_view
+        w.show()
+        w.activateWindow()
+        w.resize(500, 700)
+        w._apply_responsive_layout(500)
+        view.panel_button.click()  # the panel replaces the draft
+        hide = next(b for b in view.panel.findChildren(QToolButton) if b.text() == 'Hide')
+        hide.setFocus()
+        QApplication.processEvents()
+        hide.click()
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertFalse(w.stage.isHidden())
+        self.assertIs(w.focusWidget(), w.editor)
+
+    def test_an_empty_draft_without_a_key_asks_for_the_key(self):
+        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+        self.assertFalse(self.cleanup.start())
+        self.assertEqual(self.cleanup.problem, ('setup', 'Clean up needs an API key'))
+
+    def test_empty_drafts_list_last(self):
+        from dogspeak_app.qt_app import DraftsDialog
+        self.window.editor.setPlainText('Real words')
+        self.window._changed()
+        self.controller.new_draft()  # empty, and the newest
+        dialog = DraftsDialog(self.window)
+        first = dialog.rows.itemWidget(dialog.rows.item(0))
+        from PySide6.QtWidgets import QLabel
+        self.assertIn('Real words', ' '.join(l.text() for l in first.findChildren(QLabel)))
+        dialog.reject()
+
+    def test_copy_all_says_it_copied(self):
+        self.window.editor.setPlainText('Some words')
+        self.window._changed()
+        self.window.actions_by_name['copy-all'].trigger()
+        self.assertEqual(QGuiApplication.clipboard().text(), 'Some words')
+        self.assertIn('Copied', self.window.notice_text.text())
+
+    def test_backspace_clears_the_shortcut_field_instead_of_becoming_the_shortcut(self):
+        dialog = self.window.show_settings()
+        QApplication.sendEvent(dialog.shortcut, QKeyEvent(QEvent.KeyPress, Qt.Key_Backspace, Qt.NoModifier))
+        self.assertEqual(dialog.shortcut.keySequence().toString(), '')
+        dialog.shortcut.setKeySequence(dialog.shortcut_before)
+        dialog.reject()
+
     def test_undo_and_redo_are_in_the_main_menu(self):
         names = [a.text() for a in self.window.menu_button.menu().actions()]
         self.assertIn('Undo', names)
