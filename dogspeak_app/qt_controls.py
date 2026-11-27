@@ -1,0 +1,99 @@
+"""Small drawn controls for the Qt window: one chevron and one microphone everywhere.
+
+Qt's stylesheet arrows look different on each control and sit in odd places, so
+the arrows here are painted by hand, centred, in the text colour.
+"""
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QComboBox, QToolButton
+
+from . import paths
+from . import qt_design as d
+
+APP_ID = 'io.github.Remco28.Dogspeak'
+
+
+def _colour(widget, muted=False):
+    p = d.palette(d.is_dark())
+    if not widget.isEnabled():
+        return p['muted']
+    return p['muted'] if muted else p['ink']
+
+
+def paint_chevron(painter, centre, colour, size=d.CHEVRON):
+    """A downward chevron, size pixels wide, centred on centre."""
+    half = size / 2
+    path = QPainterPath(QPointF(centre.x() - half, centre.y() - half / 2))
+    path.lineTo(centre.x(), centre.y() + half / 2)
+    path.lineTo(centre.x() + half, centre.y() - half / 2)
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor(colour), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(path)
+    painter.restore()
+
+
+def paint_microphone(painter, centre, colour):
+    """A microphone glyph about ICON pixels tall, centred on centre."""
+    x, y = centre.x(), centre.y()
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor(colour), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRoundedRect(QRectF(x - 3, y - 8, 6, 10), 3, 3)          # capsule
+    painter.drawArc(QRectF(x - 6, y - 4, 12, 9), 180 * 16, 180 * 16)   # cradle
+    painter.drawLine(QPointF(x, y + 5), QPointF(x, y + 8))             # stand
+    painter.drawLine(QPointF(x - 3.5, y + 8), QPointF(x + 3.5, y + 8))  # base
+    painter.restore()
+
+
+class ChevronCombo(QComboBox):
+    """A combo box with the shared chevron; with microphone=True, a microphone on the left."""
+
+    def __init__(self, microphone=False, parent=None):
+        super().__init__(parent)
+        self.microphone = microphone
+        self.setProperty('chevron', True)
+        if microphone:
+            self.setProperty('leadingIcon', True)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        rect = self.rect()
+        paint_chevron(painter, QPointF(rect.right() - d.SPACE_M - 1, rect.center().y() + 0.5),
+                      _colour(self))
+        if self.microphone:
+            paint_microphone(painter, QPointF(d.SPACE_M + 3, rect.center().y()),
+                             _colour(self, muted=True))
+        painter.end()
+
+
+class ChevronButton(QToolButton):
+    """A button that opens a menu: its text (if any), then the shared chevron."""
+
+    def __init__(self, text='', parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        self.setProperty('chevron', True)
+        self.setPopupMode(QToolButton.InstantPopup)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        rect = self.rect()
+        x = rect.center().x() if not self.text() else rect.right() - d.SPACE_M - 1
+        paint_chevron(painter, QPointF(x, rect.center().y() + 0.5), _colour(self))
+        painter.end()
+
+
+def logo_pixmap(size):
+    path = paths.ROOT / 'data' / 'icons' / 'hicolor' / '256x256' / 'apps' / f'{APP_ID}.png'
+    if not path.exists():
+        path = path.parents[2] / '128x128' / 'apps' / f'{APP_ID}.png'
+    pix = QPixmap(str(path))
+    if pix.isNull():
+        return pix
+    return pix.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)

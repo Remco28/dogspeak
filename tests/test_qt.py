@@ -382,6 +382,26 @@ class QtWindowTests(unittest.TestCase):
         view.panel_button.click()
         self.assertFalse(view.panel.isHidden())
 
+    def test_a_narrow_window_swaps_the_suggestions_with_the_draft(self):
+        """Side by side, both would be cut off below the draft's minimum width."""
+        view = self.window.cleanup_view
+        self.window.resize(500, 600)
+        self.window._apply_responsive_layout(500)
+        self.assertTrue(view.panel.isHidden())
+        self.assertFalse(self.window.stage.isHidden())
+        self.assertFalse(view.panel_button.isChecked())
+        view.panel_button.click()
+        self.assertFalse(view.panel.isHidden())
+        self.assertTrue(self.window.stage.isHidden())
+        view.panel_button.click()
+        self.assertTrue(view.panel.isHidden())
+        self.assertFalse(self.window.stage.isHidden())
+        self.assertEqual(self.store.get_setting('suggestions_panel', '1'), '1',
+                         'swapping in a narrow window keeps the saved choice')
+        self.window.resize(1040, 700)
+        self.window._apply_responsive_layout(1040)
+        self.assertFalse(view.panel.isHidden())
+
     def test_settings_saves_the_key_and_refuses_a_taken_shortcut(self):
         from PySide6.QtGui import QKeySequence
         self.hotkeys.refuse = {'Ctrl+Alt+P'}

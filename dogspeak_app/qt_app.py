@@ -20,11 +20,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap,
+    QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter,
     QTextCursor, QTextDocument)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextDocumentLayout,
     QPushButton, QSizePolicy, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
@@ -32,6 +32,7 @@ from . import hotkeys, paths
 from . import qt_design as d
 from .controller import Controller, background
 from .qt_cleanup import CleanupView, SettingsDialog
+from .qt_controls import ChevronCombo
 from .qt_editor import DraftEditor, to_qt
 from .qt_overlay import Pill
 from .ui_values import (
@@ -56,14 +57,6 @@ def app_icon():
         icon.addFile(str(paths.ROOT / 'data' / 'icons' / 'hicolor' / f'{size}x{size}' / 'apps'
                          / f'{APP_ID}.png'))
     return icon
-
-
-def logo_pixmap(size):
-    path = paths.ROOT / 'data' / 'icons' / 'hicolor' / '128x128' / 'apps' / f'{APP_ID}.png'
-    pix = QPixmap(str(path))
-    if pix.isNull():
-        return pix
-    return pix.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
 
 def _repolish(widget):
@@ -243,8 +236,9 @@ class ScratchpadWindow(QMainWindow):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
-        stage = QWidget()
+        self.stage = stage = QWidget()
         stage.setObjectName('editorStage')
+        self.panel_swapped = False  # narrow window: the suggestions shown in place of the draft
         stage_col = QVBoxLayout(stage)
         stage_col.setContentsMargins(0, 0, 0, 0)
         stage_col.setSpacing(0)
@@ -343,42 +337,30 @@ class ScratchpadWindow(QMainWindow):
         row.setContentsMargins(d.SPACE_M, d.SPACE_S, d.SPACE_M, d.SPACE_S)
         row.setSpacing(d.SPACE_S)
 
-        logo = QLabel()
-        pix = logo_pixmap(d.LOGO_HEADER)
-        if not pix.isNull():
-            logo.setPixmap(pix)
-        logo.setFixedSize(d.LOGO_HEADER, d.LOGO_HEADER)
-        logo.setToolTip('Dogspeak')
-        row.addWidget(logo)
-
-        self.wordmark = QLabel('Dogspeak')
-        self.wordmark.setObjectName('wordmark')
-        row.addWidget(self.wordmark)
-
         self.title_entry = QLineEdit()
         self.title_entry.setObjectName('titleEntry')
         self.title_entry.setPlaceholderText('Draft title')
         self.title_entry.setToolTip('Draft title')
         self.title_entry.setAccessibleName('Draft title')
-        self.title_entry.setMinimumWidth(110)
+        self.title_entry.setMinimumWidth(90)
         self.title_entry.setMaximumWidth(280)
         self.title_entry.textEdited.connect(lambda _t: self._changed(title=True))
         row.addWidget(self.title_entry, 1)
 
-        self.new_button = self._tool('New', 'New draft (Ctrl+N)', 'new-draft', flat=True)
-        self.open_button = self._tool('Drafts', 'Open a draft (Ctrl+O)', 'open-draft', flat=True)
+        self.new_button = self._tool('New', 'New draft (Ctrl+N)', 'new-draft')
+        self.open_button = self._tool('Drafts', 'Open a draft (Ctrl+O)', 'open-draft')
         row.addWidget(self.new_button)
         row.addWidget(self.open_button)
         row.addStretch(1)
 
         self.sources = [None]
         self.updating_sources = False
-        self.microphone = QComboBox()
+        self.microphone = ChevronCombo(microphone=True)
         self.microphone.addItem('System default')
         self.microphone.setToolTip('Microphone')
         self.microphone.setAccessibleName('Microphone')
-        self.microphone.setMinimumWidth(120)
-        self.microphone.setMaximumWidth(190)
+        self.microphone.setMinimumWidth(150)
+        self.microphone.setMaximumWidth(220)
         self.microphone.currentIndexChanged.connect(self._microphone_changed)
         row.addWidget(self.microphone)
 
@@ -427,14 +409,6 @@ class ScratchpadWindow(QMainWindow):
 
         top = QHBoxLayout()
         top.setSpacing(d.SPACE_S)
-
-        self.hero_mascot = QLabel()
-        pix = logo_pixmap(d.LOGO_HERO)
-        if not pix.isNull():
-            self.hero_mascot.setPixmap(pix)
-        self.hero_mascot.setFixedSize(d.LOGO_HERO, d.LOGO_HERO)
-        self.hero_mascot.hide()
-        top.addWidget(self.hero_mascot)
 
         self.state_lamp = QLabel('WARMING UP')
         self.state_lamp.setObjectName('stateLamp')
@@ -535,18 +509,35 @@ class ScratchpadWindow(QMainWindow):
     def _apply_responsive_layout(self, width=None):
         """Switch cleanly between single-row wide dock and two-row narrow dock."""
         total_w = self.width() if width is None else width
-        panel_w = d.PANEL_WIDTH if not self.cleanup_view.panel.isHidden() else 0
+        view = self.cleanup_view
+        room = total_w - d.PANEL_WIDTH >= d.MIN_WINDOW_WIDTH
+        if room:
+            self.panel_swapped = False
+            show_panel, show_stage = view.panel_wanted, True
+        else:
+            # No room for both: the panel makes way, and the Suggestions button
+            # swaps it with the draft instead. The saved choice stays as it was.
+            show_panel, show_stage = self.panel_swapped, not self.panel_swapped
+        panel_w = d.PANEL_WIDTH if show_panel and show_stage else 0
         stage_w = total_w - panel_w
         narrow_header = total_w < d.NARROW_BREAKPOINT
         narrow_dock = stage_w < d.NARROW_BREAKPOINT
-        state = (narrow_header, narrow_dock)
+        state = (narrow_header, narrow_dock, show_panel, show_stage)
         if state == self._narrow:
             return
         self._narrow = state
-        self.wordmark.setVisible(not narrow_header)
+        view.panel.setVisible(show_panel)
+        view.panel_button.setChecked(show_panel)
+        self.stage.setVisible(show_stage)
+        if show_stage:
+            view.panel.setFixedWidth(d.PANEL_WIDTH)
+        else:
+            view.panel.setMinimumWidth(0)
+            view.panel.setMaximumWidth(16777215)
         self.new_button.setVisible(not narrow_header)
         self.open_button.setVisible(not narrow_header)
-        self.microphone.setMaximumWidth(135 if narrow_header else 190)
+        self.microphone.setMinimumWidth(105 if narrow_header else 150)
+        self.microphone.setMaximumWidth(150 if narrow_header else 220)
 
         self._clear_layout(self.dock_row1)
         self._clear_layout(self.dock_row2)
@@ -847,7 +838,6 @@ class ScratchpadWindow(QMainWindow):
         elapsed_int = int(elapsed)
         phase = (elapsed % 1.8) / 1.8
 
-        show_mascot = False
         hint = ''
         meter_mode = 'hidden'
         meter_fraction = 0.0
@@ -882,13 +872,11 @@ class ScratchpadWindow(QMainWindow):
             timer_text = format_duration(int(llm_elapsed))
             hint = cfg.get('model') or ''
             meter_mode = 'llm'
-            show_mascot = True
         elif c.state == 'loading':
             self._set_hero_tone('loading', 'WARMING UP', 'loading')
             timer_text = format_duration(elapsed_int)
             hint = 'You can type while Bark loads'
             meter_mode = 'loading'
-            show_mascot = True
         elif c.state == 'error':
             self._set_hero_tone('error', 'ERROR', 'error')
             timer_text = ''
@@ -896,7 +884,6 @@ class ScratchpadWindow(QMainWindow):
             self._set_hero_tone('ready', 'STANDBY', 'ready')
             timer_text = f'{MAX_RECORDING_LABEL} / take'
 
-        self.hero_mascot.setVisible(show_mascot and not self.hero_mascot.pixmap().isNull())
         self.status_label.setText(message)
         is_error = c.state == 'error' and not (recording or cleanup.busy)
         if self.status_label.property('error') != is_error:

@@ -35,8 +35,10 @@ TEXT_LAMP = 8
 # Sizes, in pixels.
 CONTROL_HEIGHT = 30
 ICON = 16
-LOGO_HEADER = 24
-LOGO_HERO = 26
+CHEVRON = 9               # width of the drawn chevron on menus and lists
+CHEVRON_ROOM = 28         # right padding that keeps text clear of it
+WATERMARK = 132           # the faint dog in an empty draft
+WATERMARK_OPACITY = 0.09
 RADIUS_SMALL = RADIUS_CONTROL
 EDITOR_MARGIN = 22        # vertical breathing room around draft text
 EDITOR_LINE_SPACING = 120 # percent
@@ -104,11 +106,6 @@ def stylesheet(dark=False):
     }}
     QLabel#caption, QLabel[muted="true"] {{
         color: {p['muted']};
-    }}
-    QLabel#wordmark {{
-        color: {p['ink']};
-        font-weight: 700;
-        font-size: {TEXT_TITLE}pt;
     }}
 
     /* Slim Field Recorder header */
@@ -284,7 +281,13 @@ def stylesheet(dark=False):
         padding: 4px 8px;
     }}
     QToolButton#menu::menu-indicator {{ image: none; width: 0; }}
-    QToolButton#versions {{ padding-right: {SPACE_L}px; }}
+    QToolButton[chevron="true"]::menu-indicator {{ image: none; width: 0; }}
+    QToolButton[chevron="true"] {{ padding-right: {CHEVRON_ROOM}px; }}
+    QToolButton#purposeMenu {{ padding: 4px 0; min-width: {CHEVRON_ROOM}px; }}
+    QToolButton#suggestionsToggle:checked {{
+        background: {p['ext_soft']};
+        border-color: {p['ext']};
+    }}
 
     QPushButton#recordBtn[recording="true"] {{
         background: {p['accent']};
@@ -339,6 +342,13 @@ def stylesheet(dark=False):
         color: {p['muted']};
         background: {p['surface']};
     }}
+    QComboBox[chevron="true"] {{ padding-right: {CHEVRON_ROOM}px; }}
+    QComboBox[leadingIcon="true"] {{ padding-left: {CHEVRON_ROOM}px; }}
+    QComboBox[chevron="true"]::drop-down {{
+        border: none;
+        width: {CHEVRON_ROOM}px;
+    }}
+    QComboBox[chevron="true"]::down-arrow {{ image: none; width: 0; height: 0; }}
     QComboBox QAbstractItemView {{
         background: {p['elevated']};
         color: {p['ink']};

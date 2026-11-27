@@ -68,9 +68,38 @@ class DraftEditor(QPlainTextEdit):
         self.cursorPositionChanged.connect(self._highlight_line)
         self._update_gutter_width()
         self._highlight_line()
+        self._watermark = None
+        self._was_empty = True
+        self.textChanged.connect(self._emptiness_changed)
+
+    # The faint dog in an empty draft; it goes as soon as there is text.
+    def _emptiness_changed(self):
+        empty = self.document().isEmpty()
+        if empty != self._was_empty:
+            self._was_empty = empty
+            self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.document().isEmpty():
+            return
+        if self._watermark is None:
+            from .qt_controls import logo_pixmap
+            self._watermark = logo_pixmap(d.WATERMARK)
+        if self._watermark.isNull():
+            return
+        area = self.viewport().rect()
+        x = (area.width() - self._watermark.width()) // 2
+        y = (area.height() - self._watermark.height()) * 9 // 20  # a touch above the middle
+        painter = QPainter(self.viewport())
+        painter.setOpacity(d.WATERMARK_OPACITY)
+        painter.drawPixmap(x, y, self._watermark)
+        painter.end()
 
     def setDocument(self, document):
         super().setDocument(document)
+        self._was_empty = document.isEmpty()
+        self.viewport().update()
         self.document().setDocumentMargin(d.SPACE_S)
         self._update_gutter_width()
         self._highlight_line()

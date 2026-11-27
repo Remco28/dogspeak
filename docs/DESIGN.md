@@ -66,3 +66,22 @@ palette automatically. Feedback such as "Copied and cleared" appears in a
 notice bar above the bottom Instrument Dock, with its Undo button, for
 `ui_values.FEEDBACK_SECONDS`. Global shortcut: `Ctrl+Alt+R`, changeable in
 Settings (`Win+R` is reserved by Windows).
+
+Frank's notes on 0.4.0 (2026-11-27), applied to the Windows window only for now:
+
+- **No logo or wordmark in the header.** Windows already shows the dog and
+  "Dogspeak" in the title bar, so the header starts with the draft title. The
+  dog appears once more, faintly (`WATERMARK_OPACITY`), in the middle of an
+  empty draft, and goes as soon as there is text. It no longer appears in the
+  status strip.
+- **Everything clickable has a border.** New, Drafts and Suggestions are
+  ordinary buttons. Suggestions stays pressed in (accent tint) while the panel
+  is open. Flat buttons are kept only inside the Suggestions panel.
+- **One drawn chevron** (`qt_controls.paint_chevron`) on every list and every
+  button that opens a menu, centred vertically, in the text colour. Qt's own
+  stylesheet arrows are switched off because they sat in a box or in the
+  bottom corner.
+- **The microphone list shows a microphone glyph** instead of a "Mic" label.
+- **A window too narrow for the draft and the Suggestions panel side by side**
+  hides the panel. The Suggestions button then swaps the panel with the draft,
+  without changing the saved choice.

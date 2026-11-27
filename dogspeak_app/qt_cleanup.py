@@ -4,13 +4,14 @@ from datetime import datetime
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+    QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox, QHBoxLayout,
     QKeySequenceEdit, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy,
     QToolButton, QVBoxLayout, QWidget)
 
 from . import hotkeys, llm
 from . import qt_design as d
 from .cleanup import PRESETS
+from .qt_controls import ChevronButton, ChevronCombo
 
 
 def _time(created_at):
@@ -56,13 +57,10 @@ class CleanupView:
         self.purpose.textChanged.connect(self._purpose_changed)
         bar.addWidget(self.purpose, 1)
 
-        self.purpose_menu = QToolButton()
-        self.purpose_menu.setObjectName('menu')
-        self.purpose_menu.setArrowType(Qt.DownArrow)
+        self.purpose_menu = ChevronButton()
+        self.purpose_menu.setObjectName('purposeMenu')
         self.purpose_menu.setToolTip('Choose a purpose')
         self.purpose_menu.setAccessibleName('Choose a purpose')
-        self.purpose_menu.setCursor(Qt.PointingHandCursor)
-        self.purpose_menu.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.purpose_menu)
         menu.aboutToShow.connect(lambda: self._fill_purposes(menu))
         self.purpose_menu.setMenu(menu)
@@ -85,13 +83,10 @@ class CleanupView:
         self.revert_button.clicked.connect(lambda: window.perform(cleanup.revert))
         bar.addWidget(self.revert_button)
 
-        self.version_menu = QToolButton()
+        self.version_menu = ChevronButton('No versions yet')
         self.version_menu.setObjectName('versions')
-        self.version_menu.setText('No versions yet')
         self.version_menu.setToolTip('Versions of this draft (last 20)')
         self.version_menu.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.version_menu.setCursor(Qt.PointingHandCursor)
-        self.version_menu.setPopupMode(QToolButton.InstantPopup)
         versions = QMenu(self.version_menu)
         versions.aboutToShow.connect(lambda: self._fill_versions(versions))
         self.version_menu.setMenu(versions)
@@ -114,11 +109,14 @@ class CleanupView:
 
         # Suggestions panel
         self.panel_button = QToolButton()
-        self.panel_button.setObjectName('flatBtn')
+        self.panel_button.setObjectName('suggestionsToggle')
+        self.panel_button.setCheckable(True)
         self.panel_button.setToolTip('Show or hide suggestions')
         self.panel_button.setAccessibleName('Suggestions')
         self.panel_button.setCursor(Qt.PointingHandCursor)
         show = cleanup.store.get_setting('suggestions_panel', '1') != '0'
+        self.panel_button.setChecked(show)
+        self.panel_wanted = show
         self.panel_button.clicked.connect(lambda: self.show_panel(self.panel.isHidden()))
         self.panel = QFrame()
         self.panel.setObjectName('suggestionsPanel')
@@ -159,7 +157,6 @@ class CleanupView:
         self.suggestion_empty = caption('')
         column.addWidget(self.suggestion_empty)
         column.addStretch(1)
-        self.panel.setVisible(show)
 
     # Purpose
     def _purpose_changed(self, text):
@@ -209,10 +206,14 @@ class CleanupView:
         self.refresh()
 
     def show_panel(self, shown):
-        self.panel.setVisible(shown)
-        self.cleanup.store.set_setting('suggestions_panel', '1' if shown else '0')
-        if hasattr(self.window, '_apply_responsive_layout'):
-            self.window._apply_responsive_layout()
+        window = self.window
+        if window.stage.isHidden() or (shown and window.width() - d.PANEL_WIDTH
+                                              < d.MIN_WINDOW_WIDTH):
+            window.panel_swapped = shown  # narrow window: swap with the draft
+        else:
+            self.panel_wanted = shown
+            self.cleanup.store.set_setting('suggestions_panel', '1' if shown else '0')
+        window._apply_responsive_layout()
 
     def refresh(self):
         c, cleanup, window = self.window.controller, self.cleanup, self.window
@@ -303,7 +304,7 @@ class SettingsDialog(QDialog):
         form.setSpacing(d.SPACE_S)
         column.addLayout(form)
         self.names = [name for name, _url, _key in llm.PROVIDERS]
-        self.provider = QComboBox()
+        self.provider = ChevronCombo()
         self.provider.addItems(self.names)
         self.provider.setCurrentIndex(self.names.index(config['provider'])
                                       if config['provider'] in self.names else len(self.names) - 1)
