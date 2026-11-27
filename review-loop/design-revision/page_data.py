@@ -324,11 +324,11 @@ ROUNDS = [
         'n': 4, 'label': 'Round 4', 'version': 'after round 3\'s fixes, with your one keyboard rule',
         'readers': 'The same six kinds of reader, fresh, plus a fix auditor on round 3\'s 18 fixes (13 gone, '
                    '4 replaced by a smaller problem, 1 partly). Keyboard-only findings rated one step lower, as you asked.',
-        'summary': 'No serious findings. Every reader finished every job, the keyboard reader too. What is left: '
+        'summary': 'After the audit, one serious finding (Hide in a narrow window left typing going nowhere), fixed. Every reader finished every job, the keyboard reader too. What is left: '
                    'four small leftovers of round 3, the title box not looking editable, the empty draft that '
                    'Copy & Clear leaves at the top of Drafts, and four rounds of stock-looking lists and tooltips.',
         'findings': [
-            dict(id='I1', sev='MEDIUM', region='panel', origin='fix', reach='now',
+            dict(id='I1', sev='HIGH', region='panel', origin='fix', reach='now',
                  title='Narrow window: after Hide, the keyboard sat on the Suggestions button',
                  who='You, snapped narrow, after hiding Suggestions', see='Typing goes nowhere', risk='Nothing',
                  fix='Small', status='Fixed in round 4', flow=['Narrow, Suggestions shown', 'Press Hide', 'Type', 'Nothing appears'], bad=3),
@@ -358,7 +358,8 @@ ROUNDS = [
                  'Tooltips were pale yellow, also in dark mode', 'Greyed buttons looked nearly enabled in dark mode',
                  'Copy all gave no confirmation', 'At the 20-version limit Clean up said nothing',
                  'Keyboard: Undo came late in the Tab order; Backspace became the shortcut'],
-        'driver': 'No new driver faults. The halo around the Drafts box is the missing window frame here; check on Windows.',
+        'driver': 'No new driver faults. The halo around the Drafts box is the missing window frame here; check on Windows. '
+                  'A last fix auditor checked these fixes: 11 of 16 clean, the other four fixed and checked by me.',
     },
 ]
 

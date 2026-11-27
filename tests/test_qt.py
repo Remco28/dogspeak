@@ -562,6 +562,21 @@ class QtWindowTests(unittest.TestCase):
         self.assertFalse(w.stage.isHidden())
         self.assertIs(w.focusWidget(), w.editor)
 
+    def test_hide_by_mouse_in_a_narrow_window_gives_the_keyboard_to_the_draft(self):
+        """A click on Hide does not take the keyboard from the Suggestions button."""
+        w, view = self.window, self.window.cleanup_view
+        w.show()
+        w.activateWindow()
+        w.resize(500, 700)
+        w._apply_responsive_layout(500)
+        view.panel_button.click()
+        view.panel_button.setFocus()
+        QApplication.processEvents()
+        view.show_panel(False)  # what Hide does
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertIs(w.focusWidget(), w.editor)
+
     def test_an_empty_draft_without_a_key_asks_for_the_key(self):
         self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
         self.assertFalse(self.cleanup.start())

@@ -188,7 +188,8 @@ class CleanupView:
         # The versions button keeps one width from "No versions" to "Version 20 of 20".
         self.version_menu.setText('Version 20 of 20')
         self.version_menu.ensurePolished()
-        self.version_menu.setFixedWidth(self.version_menu.sizeHint().width())
+        self.version_width = self.version_menu.sizeHint().width()
+        self.version_menu.setFixedWidth(self.version_width)
         self.version_menu.setText('No versions')
         height = self.clean_button.sizeHint().height()
         for control in (self.purpose, self.purpose_menu, self.clean_button,
@@ -288,6 +289,9 @@ class CleanupView:
             self.panel_wanted = shown
             self.cleanup.store.set_setting('suggestions_panel', '1' if shown else '0')
         window._apply_responsive_layout()
+        if not shown and not window.stage.isHidden():
+            window.editor.setFocus()  # back to the draft: typing goes there (a click on
+            return                    # Hide never takes the keyboard from Suggestions)
         # A hidden button gives its focus to the next field, the title, where the next
         # key would replace it. Go to the draft instead, or the Suggestions button.
         now = QApplication.focusWidget() or window.focusWidget()

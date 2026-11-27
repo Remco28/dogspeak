@@ -179,3 +179,6 @@ After round 4 of the design review (2026-11-27):
   menu rows; greyed buttons lose their fill, so they read as off in dark mode too.
 - Escape, with or without other keys, is never captured as the shortcut;
   Backspace and Delete clear the field.
+- Hiding Suggestions always gives the keyboard to the draft. The title's pencil
+  shows only when the box has room for it; drop-down lists use a plain list view
+  so their rows take the menu padding.

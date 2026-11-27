@@ -120,7 +120,7 @@ without guessing or retrying, and does it look finished enough to trust?</p>
 
 <h2>Before and now</h2>
 <div class="shots"><figure><img id="before" alt="The window before the revision: logo and name in the top bar, flat New and Drafts, a boxed arrow on the microphone list."><figcaption>Before: 0.4.0 as you marked it up.</figcaption></figure>
-<figure><img id="after" alt="The window now: no logo in the top bar, bordered buttons, microphone glyph, a two-row bottom bar, suggestions as notes."><figcaption>Now: after round 2's fixes (Linux fonts, no title bar).</figcaption></figure></div>
+<figure><img id="after" alt="The window now: no logo in the top bar, bordered buttons, microphone glyph, a two-row bottom bar, suggestions as notes."><figcaption>Now: after the last fixes (Linux fonts, no title bar).</figcaption></figure></div>
 
 <h2>Decisions</h2>
 <div class="card decide" id="decide"></div>
@@ -178,7 +178,7 @@ $('before').src = D.before; $('after').src = D.after;
   $('trend').innerHTML = s + `<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/></svg>`;
   $('trendnote').textContent = 'Counts are after the auditor corrected my ratings. Round 2 rose because my '
     + 'round-1 fixes made new problems (dashed). Round 3 has fewer serious ones and no risk to your text; most '
-    + 'of what is left is the keyboard falling into the wrong box, and leftovers of my own fixes.';
+    + 'of what is left is the keyboard falling into the wrong box. Round 4: one serious, fixed; the review stops here as agreed.';
   const tip = $('tip');
   $('trend').addEventListener('mousemove', e => {
     const g = e.target.closest('[data-tip]');

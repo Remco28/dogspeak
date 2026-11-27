@@ -6,7 +6,7 @@ the arrows here are painted by hand, centred, in the text colour.
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QLabel, QLineEdit, QMenu, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter,
+    QComboBox, QLabel, QLineEdit, QListView, QMenu, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter,
     QToolButton)
 
 from . import paths
@@ -58,6 +58,7 @@ class ChevronCombo(QComboBox):
         self.microphone = microphone
         self.compact = False
         self.setProperty('chevron', True)
+        self.setView(QListView())  # without it Qt ignores the stylesheet's row padding
         if microphone:
             self.setProperty('leadingIcon', True)
 
@@ -154,8 +155,13 @@ class TitleField(QLineEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setTextMargins(0, 0, d.ICON + d.SPACE_XS, 0)
         self._select_on_click = False
+        self.pencil = True
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.pencil = self.width() >= 160  # a narrow box keeps its room for the title
+        self.setTextMargins(0, 0, d.ICON + d.SPACE_XS if self.pencil else 0, 0)
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
@@ -170,7 +176,7 @@ class TitleField(QLineEdit):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self.hasFocus():
+        if self.hasFocus() or not self.pencil:
             return
         painter = QPainter(self)
         rect = self.rect()

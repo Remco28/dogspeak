@@ -597,6 +597,11 @@ class ScratchpadWindow(QMainWindow):
         narrow_header = total_w < d.HEADER_COMPACT
         narrow_dock = True  # one row never fits within the dock's maximum width
         view.compact = stage_w < d.DOCK_COMPACT
+        if view.compact:  # no room for the steady width; let it shrink
+            view.version_menu.setMinimumWidth(0)
+            view.version_menu.setMaximumWidth(16777215)
+        else:
+            view.version_menu.setFixedWidth(view.version_width)
         view.purpose.setPlaceholderText('Purpose' if view.compact else 'Purpose (optional)')
         state = (narrow_header, narrow_dock, show_panel, show_stage, panel_width, view.compact)
         view.panel_button.setChecked(show_panel)  # a click toggles it even when nothing moves
