@@ -165,7 +165,7 @@ def pressed_keys(text):
         key = names[last]
     elif last.startswith('f') and last[1:].isdigit():
         key = Qt.Key(Qt.Key_F1 + int(last[1:]) - 1)
-    elif last == ',':
+    elif last in (',', 'comma'):
         key = Qt.Key_Comma
     else:
         key = QKeySequence(last.upper())[0].key()
@@ -278,6 +278,8 @@ class Driver:
         # waits inside the click until the box closes.
         QTimer.singleShot(int(delay), self.next)
         print(f'{number}: {" ".join(words)}', flush=True)
+        if words[0].lower() not in ('away', 'wait', 'shot'):
+            self.give_back_focus()
         try:
             self.do(words)
         except Exception as exc:
@@ -303,8 +305,10 @@ class Driver:
             if self.hotkeys and self.hotkeys.callback:
                 self.hotkeys.callback()
         elif verb == 'away':
+            self.away = True
             self.controller.focused = lambda: False
         elif verb == 'back':
+            self.away = False
             self.controller.focused = lambda: self.window.isVisible()
             self.window.activateWindow()
         elif verb == 'clipboard':
@@ -418,6 +422,17 @@ class Driver:
         else:
             QToolTip.hideText()
 
+    def give_back_focus(self):
+        if self.controller.focused is not None and getattr(self, 'away', False):
+            return
+        if not (QApplication.activePopupWidget() or QApplication.activeModalWidget()
+                or QApplication.activeWindow()):
+            top = [w for w in self.windows() if w.windowType() not in (Qt.ToolTip, Qt.Popup)
+                   and not (w.windowFlags() & (Qt.WindowStaysOnTopHint
+                                               | Qt.WindowTransparentForInput))]
+            (top[-1] if top else self.window).activateWindow()
+            self.app.processEvents()
+
     def key_target(self):
         if not (QApplication.activePopupWidget() or QApplication.activeModalWidget()
                 or QApplication.activeWindow()):
@@ -429,6 +444,12 @@ class Driver:
             self.app.processEvents()
         popup = QApplication.activePopupWidget()
         if popup is not None:
+            from PySide6.QtWidgets import QComboBox
+            combo = popup.parentWidget()
+            while combo is not None and not isinstance(combo, QComboBox):
+                combo = combo.parentWidget()
+            if combo is not None:
+                return combo.view()  # an open drop-down list takes the keys
             return popup.focusWidget() or popup
         modal = QApplication.activeModalWidget()
         if modal is not None:

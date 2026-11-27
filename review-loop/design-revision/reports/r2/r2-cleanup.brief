@@ -1,0 +1,90 @@
+## Who you are
+You write a lot of email and prompts for AI tools, and you use Dogspeak to talk first and tidy later. You have used it for a week, but nothing about Clean up beyond pressing the button.
+
+## What you have
+Dogspeak is a dictation scratchpad for Windows: you talk, a speech model on the
+computer types what you said into a draft, and you can tidy the draft with an AI
+model ("Clean up") before copying it somewhere else. You have a copy of its
+window that you drive with a small tool. Each run starts Dogspeak fresh, does
+your steps, saves screenshots, and quits.
+
+Run it like this (it takes 5 to 15 seconds). Type the command exactly as shown,
+with the full paths and no `cd`; any other form is refused:
+
+    XDG_CACHE_HOME=/tmp/cache /home/frank/.cache/dogspeak-review/r2/r2-cleanup/.venv/bin/python /home/frank/.cache/dogspeak-review/r2/r2-cleanup/materials/drive.py /home/frank/.cache/dogspeak-review/r2/r2-cleanup/shots/<run-name> "<steps separated by semicolons>"
+
+For example:
+
+    XDG_CACHE_HOME=/tmp/cache /home/frank/.cache/dogspeak-review/r2/r2-cleanup/.venv/bin/python /home/frank/.cache/dogspeak-review/r2/r2-cleanup/materials/drive.py /home/frank/.cache/dogspeak-review/r2/r2-cleanup/shots/first "wait 2.5; shot start"
+
+Then open /home/frank/.cache/dogspeak-review/r2/r2-cleanup/shots/first/start.png to see the screen. Positions in click
+steps are pixels in those screenshots. Nothing carries over between runs, so
+each run repeats the steps you need from the start. Steps:
+
+
+    shot NAME            save OUT_FOLDER/NAME.png, the whole 1366x800 screen
+    click X Y            left-click at screen position X,Y (as seen in a shot)
+    doubleclick X Y
+    rightclick X Y
+    hover X Y            point at X,Y; a tooltip, if any, appears in the next shot
+    type TEXT            type TEXT where the keyboard focus is
+    key KEYS             press keys, for example: Enter, Escape, Tab, ctrl+n, ctrl+shift+x, alt+down
+    hotkey               press Dogspeak's global shortcut (Ctrl+Alt+R), wherever you are
+    away                 switch to another app; Dogspeak's window stays open behind it
+    back                 click back into Dogspeak's window
+    clipboard            print what Ctrl+V would paste in another app right now
+    say TEXT             what the stand-in recogniser hears in the next recording
+    wait SECONDS         let time pass (the model loads in about 2 s; a transcript takes 1 s)
+    resize W H           resize the window
+    theme light|dark     start in light (default) or dark mode; must be the first step
+    used                 start with a week of use behind it; must be the first step
+
+## How each run starts
+Begin every run with the step `used`. It starts Dogspeak after a week of use: three earlier drafts, Clean up set up with your Claude key, and the open draft already cleaned up once. The window is 1040x720.
+
+## The goal of the window, as its owner put it
+"Can someone who has never seen Dogspeak do the everyday jobs by looking at the
+window, without guessing or retrying, and does it look finished enough to trust?"
+
+## Your job
+Do these jobs, in your own way:
+1. Clean up the open draft for a specific purpose: an email to a colleague.
+2. Find out what Clean up changed, compared with the version before it.
+3. Decide you preferred the earlier version and go back to it; then change your mind and return to the cleaned one.
+4. Act on Dogspeak's suggestions for this draft: add one missing detail by dictating it, and get rid of the suggestion you dealt with.
+5. Pick one of the ready-made purposes for your next Clean up.
+
+Then answer:
+1. Did it work? For each job: done or not, how many runs it took, and each place you hesitated, guessed or retried (what you expected, what you saw, which screenshot).
+2. What worked well, and should be kept?
+3. Anything actually broken that you are sure of (something that does not do what it says, or text cut off or overlapping). Give the screenshot.
+4. The one thing you would change.
+
+## Rules
+- Find your way only by looking at your screenshots, as a person would. Do not
+  read Dogspeak's source files or any other file in the copy except your own
+  screenshots. That would tell you what a real user cannot know.
+- Keep a count of your runs per task, and note every moment you hesitated,
+  guessed, or had to try again, with the screenshot where it happened.
+- Do not hunt for problems to fill space. "Nothing wrong" is a real and useful answer.
+
+## Deliberate quirks of this copy (not faults)
+- Fonts are Linux fonts, not Windows' Segoe UI, so text may be a little wider.
+- The main window and its dialogs are drawn without their Windows title bars.
+  On Windows the main title bar shows a dog icon and "Dogspeak", and dialogs
+  have a title and a close button.
+- Speech, the microphone and the Clean up model are stand-ins. A recording
+  "hears" a sample sentence, or what you set with `say`. Clean up takes about
+  2 seconds and removes filler words; any API key is accepted; nothing is sent
+  anywhere.
+- The screen is 1366x800. The small dark "pill" that shows recording status
+  over other apps sits near the bottom of the screen and may overlap the window.
+- After `away`, the screenshot still shows Dogspeak's window; imagine your
+  other app on top of it.
+- The mouse pointer is not drawn, and there is no tray icon in this copy.
+
+## Your report
+Print your report as your reply; write no report file. Keep any command under
+two minutes. Say each finding as soon as you have it, not only at the end. If
+something fails or time runs short, report what you have and what you could
+not check.

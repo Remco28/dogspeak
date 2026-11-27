@@ -1,0 +1,42 @@
+You audit the fixes made after round 1 of a design review of Dogspeak's Windows window (a dictation scratchpad). You get last round's fixes and nothing else. You check each fix in the running window, not only in the code.
+
+Materials:
+- /home/frank/.cache/dogspeak-review/r2/fix-auditor/materials/round1-fixes.diff: the whole change.
+- /home/frank/.cache/dogspeak-review/r2/fix-auditor: a copy of the app. You drive its window with a tool and look at screenshots:
+
+    XDG_CACHE_HOME=/tmp/cache /home/frank/.cache/dogspeak-review/r2/fix-auditor/.venv/bin/python /home/frank/.cache/dogspeak-review/r2/fix-auditor/materials/drive.py /home/frank/.cache/dogspeak-review/r2/fix-auditor/shots/<run-name> "<steps separated by semicolons>"
+
+  Each run starts the app fresh, does the steps, saves screenshots, and quits (5 to 15 s). Steps:
+
+  Speech, microphone and the Clean up model are stand-ins. Fonts are Linux fonts and windows have no title bars; both are deliberate.
+
+The fixes, each with what it was meant to do:
+1. Drafts list: titles and previews end in "…", no sideways scrolling, a bordered Delete visible on every row.
+2. Hiding the Suggestions panel (its Hide button, or the Suggestions button) no longer moves the keyboard to the title field.
+3. A new draft's title field is empty with "Untitled" as its hint; Enter in the title goes to the draft.
+4. Default size: the dock uses two rows so the purpose field reads in full; with versions, nothing overflows the dock; below 560 px of draft width, Revert moves into the versions menu.
+5. New and Drafts stay in the top bar down to 600 px window width.
+6. The microphone list is wider; its tooltip should show the full name.
+7. Every button shows a keyboard focus mark.
+8. Tab leaves the draft; Ctrl+Tab types a tab.
+9. Undo and Redo are in the ☰ menu.
+10. An empty draft greys out Copy all and Clean up.
+11. Hide and Delete are bordered buttons.
+12. Revert says "Revert".
+13. The status strip keeps one height in every state; Record and Stop are the same width.
+14. The setup banner and the "Copied" notice are inset, rounded cards lined up with the status strip and dock.
+15. The versions menu has a plain header and evenly spaced entries, and offers "Revert to the previous version".
+16. Transcribing is amber in the status strip, as in the pill.
+17. Settings: the Model field has an example; "Changes are saved when you close Settings." beside Close.
+18. Wording: "Up to 1:55 per take"; the Copy button says "Copy all", as the menu does.
+19. Suggestions are drawn as notes with a coloured rule, not as white button-like cards.
+20. Copy & Clear copies, keeps the note in Drafts, and opens a fresh untitled draft; the notice's Undo goes back to the note and removes the fresh draft if it is still empty.
+21. Dictating while another app is in front (step `away`): the pill says the text is also in the draft. The pill no longer shows while Dogspeak is in front.
+22. Half a laptop screen (resize 683 770) keeps the draft beside a narrower Suggestions panel; narrower than that, the Suggestions button swaps the panel with the draft.
+23. Pressing Clean up keeps the keyboard in the draft.
+
+For each fix answer GONE (the problem is gone), STILL THERE, or REPLACED BY A NEW PROBLEM, with the screenshot or the line of the diff that shows it.
+
+Then: Did any of these changes make the window worse in a way the change did not intend? Is any change applied in one place and missed in another (another size, another state, the other theme with `theme dark`, a menu as well as a button)? For each problem, say whether the fix made it or it was there before.
+
+Do not hunt for problems to fill space. "Nothing wrong" is a real and useful answer. Print your report as your reply; write no report file. Keep any command under two minutes. If something fails or time runs short, report what you have and what you could not check.
