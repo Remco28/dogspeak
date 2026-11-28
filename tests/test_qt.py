@@ -593,6 +593,56 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn('Real words', ' '.join(l.text() for l in first.findChildren(QLabel)))
         dialog.reject()
 
+    def test_drafts_drops_down_under_its_button(self):
+        w = self.window
+        w.show()
+        w.resize(1000, 700)
+        w._apply_responsive_layout(1000)
+        QApplication.processEvents()
+        dialog = w.show_drafts()
+        self.assertEqual(dialog.windowType(), Qt.Popup)
+        under = w.open_button.mapToGlobal(w.open_button.rect().bottomLeft())
+        self.assertEqual(dialog.x(), under.x())
+        self.assertGreater(dialog.y(), under.y())
+        self.assertLessEqual(dialog.geometry().right(), w.geometry().right())
+        dialog.reject()
+
+    def test_drafts_list_stays_inside_a_narrow_window(self):
+        w = self.window
+        w.show()
+        w.resize(400, 700)
+        w._apply_responsive_layout(400)
+        QApplication.processEvents()
+        dialog = w.show_drafts()
+        self.assertGreaterEqual(dialog.x(), w.geometry().left())
+        self.assertLessEqual(dialog.geometry().right(), w.geometry().right())
+        dialog.reject()
+
+    def test_deleting_from_the_drafts_list_asks_in_the_row(self):
+        from dogspeak_app.qt_app import ASK_DELETE
+        first = self.controller.draft.id
+        self.window.editor.setPlainText('Keep me')
+        self.window._changed()
+        self.controller.new_draft()
+        self.window.editor.setPlainText('Delete me')
+        self.window._changed()
+        dialog = self.window.show_drafts()
+        item = next(dialog.rows.item(i) for i in range(dialog.rows.count())
+                    if dialog.rows.item(i).data(Qt.UserRole) != first)
+        preview, delete, keep, sure = dialog.rows.itemWidget(item).parts
+        delete.click()
+        self.assertEqual(preview.full, ASK_DELETE)
+        self.assertFalse(sure.isHidden())
+        QApplication.sendEvent(dialog, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        self.assertTrue(sure.isHidden(), 'Escape backs out of the question, not the list')
+        self.assertEqual(preview.full, 'Delete me')
+        self.assertEqual(dialog.rows.count(), 2)
+        delete.click()
+        sure.click()
+        self.assertEqual(dialog.rows.count(), 1)
+        self.assertEqual([dr.id for dr in self.store.list_drafts()], [first])
+        dialog.reject()
+
     def test_copy_all_says_it_copied(self):
         self.window.editor.setPlainText('Some words')
         self.window._changed()

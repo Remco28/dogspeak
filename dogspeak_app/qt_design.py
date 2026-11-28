@@ -479,4 +479,27 @@ def stylesheet(dark=False):
     QListWidget::item:selected {{
         background: {p['surface']};
     }}
+    QDialog#draftsPopup {{
+        background: {p['elevated']};
+        border: 1px solid {p['border']};
+    }}
+    QListWidget#draftsList {{
+        border: none;
+        border-radius: 0;
+    }}
+    QLabel[error="true"] {{
+        color: {p['danger']};
+    }}
+    QToolButton#dangerBtn {{
+        background: {p['danger']};
+        color: {p['accent_ink']};
+        border-color: {p['danger']};
+    }}
+    QToolButton#dangerBtn:hover {{
+        background: {p['danger']};
+        border-color: {p['ink']};
+    }}
+    QToolButton#dangerBtn:focus {{
+        border: 2px solid {p['ext']};
+    }}
     """

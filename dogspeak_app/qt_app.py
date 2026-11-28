@@ -32,7 +32,7 @@ from . import hotkeys, paths
 from . import qt_design as d
 from .controller import Controller, background
 from .qt_cleanup import PANEL_HINT, PANEL_HINT_SWAPPED, CleanupView, SettingsDialog
-from .qt_controls import ChevronCombo, ElidedLabel, RightAlignedMenu, TitleField
+from .qt_controls import ChevronButton, ChevronCombo, ElidedLabel, RightAlignedMenu, TitleField
 from .qt_editor import DraftEditor, to_qt
 from .qt_overlay import Pill
 from .ui_values import (
@@ -145,17 +145,27 @@ class Dispatcher(QObject):
         self.call.emit((fn, args))
 
 
+ASK_DELETE = 'Delete this draft for good?'
+
+
 class DraftsDialog(QDialog):
-    def __init__(self, window):
-        super().__init__(window)
+    """The Drafts drop-down: a list that opens under the Drafts button (or under ☰ when
+    Drafts lives there) and closes when you pick a draft, press Escape or click away.
+    Delete asks inside its own row, since a separate box would close the list."""
+
+    def __init__(self, window, anchor=None):
+        super().__init__(window, Qt.Popup)
         self.main = window  # an attribute called window would hide QWidget.window()
-        self.setWindowTitle('Open a draft')
-        self.resize(min(460, max(320, window.width() - 2 * d.SPACE_M)), 440)  # no wider than the window
+        self.anchor = anchor
+        self.setObjectName('draftsPopup')
+        self.setAccessibleName('Drafts')
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(d.SPACE_L, d.SPACE_L, d.SPACE_L, d.SPACE_L)
+        layout.setContentsMargins(d.SPACE_XS, d.SPACE_XS, d.SPACE_XS, d.SPACE_XS)
         self.rows = QListWidget()
+        self.rows.setObjectName('draftsList')
         self.rows.setAccessibleName('Drafts')
-        self.rows.setSpacing(2)
+        self.rows.setFrameShape(QFrame.NoFrame)
+        self.rows.setSpacing(1)
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.rows.itemActivated.connect(self._open)
         self.rows.itemClicked.connect(self._open)
@@ -164,16 +174,20 @@ class DraftsDialog(QDialog):
         # Empty drafts (Copy & Clear leaves one) go last, so the first row is real writing.
         for draft in sorted(drafts, key=lambda dr: not dr.content.strip()):
             self._add(draft)
+        self.rows.setCurrentRow(0)
+        self.rows.installEventFilter(self)
+        self._place()
 
     def _add(self, draft):
         item = QListWidgetItem(self.rows)
         item.setData(Qt.UserRole, draft.id)
+        name = draft.title or 'Untitled'
         row = QWidget()
         line = QHBoxLayout(row)
-        line.setContentsMargins(d.SPACE_S, d.SPACE_S, d.SPACE_XS, d.SPACE_S)
+        line.setContentsMargins(d.SPACE_S, d.SPACE_XS + 2, d.SPACE_XS, d.SPACE_XS + 2)
         text = QVBoxLayout()
         text.setSpacing(2)
-        title = ElidedLabel(draft.title or 'Untitled')
+        title = ElidedLabel(name)
         bold = title.font()
         bold.setBold(True)
         title.setFont(bold)
@@ -182,15 +196,108 @@ class DraftsDialog(QDialog):
         text.addWidget(title)
         text.addWidget(preview)
         line.addLayout(text, 1)
+        if draft.id == self.main.displayed_draft:
+            here = QLabel('Open')
+            here.setProperty('muted', True)
+            here.setToolTip('The draft in the window now')
+            line.addWidget(here)
         delete = QToolButton()
         delete.setText('Delete')
         delete.setToolTip('Delete draft')
-        delete.setAccessibleName(f'Delete {draft.title or "Untitled"}')
+        delete.setAccessibleName(f'Delete {name}')
         delete.setCursor(Qt.PointingHandCursor)
-        delete.clicked.connect(lambda _=False, dr=draft, it=item: self.main.confirm_delete(dr, it, self))
+        keep = QToolButton()
+        keep.setText('Keep')
+        keep.setAccessibleName(f'Keep {name}')
+        keep.setCursor(Qt.PointingHandCursor)
+        sure = QToolButton()
+        sure.setObjectName('dangerBtn')
+        sure.setText('Delete')
+        sure.setToolTip('Delete this draft and its saved transcripts')
+        sure.setAccessibleName(f'Yes, delete {name}')
+        sure.setCursor(Qt.PointingHandCursor)
+        for button in (keep, sure):
+            button.hide()
+            line.addWidget(button)
         line.addWidget(delete)
+        row.parts, row.preview = (preview, delete, keep, sure), preview.full
+        delete.clicked.connect(lambda _=False, it=item: self.ask(it))
+        keep.clicked.connect(lambda _=False, it=item: self.ask(it, False))
+        sure.clicked.connect(lambda _=False, it=item: self._delete(it))
         item.setSizeHint(QSize(0, row.sizeHint().height()))
         self.rows.setItemWidget(item, row)
+
+    def _place(self):
+        """Open under the anchor, inside the window, as tall as the list (up to a limit)."""
+        main = self.main
+        width = min(440, max(300, main.width() - 2 * d.SPACE_M))
+        rows = sum(self.rows.sizeHintForRow(i) + 2 for i in range(self.rows.count()))
+        anchor = self.anchor if self.anchor is not None and self.anchor.isVisible() else None
+        if anchor is not None:
+            below = anchor.mapToGlobal(anchor.rect().bottomLeft())
+            x, y = below.x(), below.y() + 2
+            if anchor is main.menu_button:  # ☰ sits at the right: open leftwards
+                x = anchor.mapToGlobal(anchor.rect().bottomRight()).x() - width + 1
+        else:
+            x = main.mapToGlobal(main.rect().topLeft()).x() + (main.width() - width) // 2
+            y = main.mapToGlobal(main.rect().topLeft()).y() + d.SPACE_XL
+        left = main.mapToGlobal(main.rect().topLeft()).x() + d.SPACE_XS
+        right = main.mapToGlobal(main.rect().topRight()).x() - d.SPACE_XS
+        x = max(left, min(x, right - width))
+        room = main.mapToGlobal(main.rect().bottomLeft()).y() - y - d.SPACE_M
+        height = max(160, min(rows + 2 * d.SPACE_XS + 4, 440, room))
+        self.setGeometry(x, y, width, height)
+
+    def ask(self, item, asking=True):
+        """Turn a row into its own "Delete this?" question, or back."""
+        row = self.rows.itemWidget(item)
+        preview, delete, keep, sure = row.parts
+        preview.set_full(ASK_DELETE if asking else row.preview)
+        preview.setProperty('muted', not asking)
+        preview.setProperty('error', asking)
+        preview.style().unpolish(preview)
+        preview.style().polish(preview)
+        delete.setVisible(not asking)
+        keep.setVisible(asking)
+        sure.setVisible(asking)
+        self.rows.setCurrentItem(item)
+        (keep if asking else self.rows).setFocus()
+
+    def _asking(self):
+        for i in range(self.rows.count()):
+            item = self.rows.item(i)
+            if self.rows.itemWidget(item).parts[3].isVisible():
+                return item
+        return None
+
+    def _delete(self, item):
+        if self.main.delete_draft(item.data(Qt.UserRole)):
+            self.rows.takeItem(self.rows.row(item))
+            self.rows.setFocus()
+            if not self.rows.count():
+                self.reject()
+
+    def eventFilter(self, watched, event):
+        if (watched is self.rows and event.type() == QEvent.KeyPress
+                and event.key() == Qt.Key_Delete and self.rows.currentItem() is not None):
+            self.ask(self.rows.currentItem())
+            return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        asking = self._asking()
+        if event.key() == Qt.Key_Escape and asking is not None:
+            self.ask(asking, False)  # Escape backs out of the question first
+            return
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        # A click on the button that opened the list closes it, instead of reopening it.
+        anchor, at = self.anchor, event.globalPosition().toPoint()
+        if (anchor is not None and not self.rect().contains(event.position().toPoint())
+                and anchor.rect().contains(anchor.mapFromGlobal(at))):
+            self.setAttribute(Qt.WA_NoMouseReplay)
+        super().mousePressEvent(event)
 
     def _open(self, item):
         draft_id = item.data(Qt.UserRole)
@@ -409,7 +516,11 @@ class ScratchpadWindow(QMainWindow):
         row.addWidget(self.title_entry, 1)
 
         self.new_button = self._tool('New', 'New draft (Ctrl+N)', 'new-draft')
-        self.open_button = self._tool('Drafts', 'Open a draft (Ctrl+O)', 'open-draft')
+        self.open_button = ChevronButton('Drafts')
+        self.open_button.setPopupMode(QToolButton.DelayedPopup)  # it opens a list, not a menu
+        self.open_button.setToolTip('Your drafts (Ctrl+O)')
+        self.open_button.setAccessibleName('Drafts')
+        self.open_button.clicked.connect(lambda: self.actions_by_name['open-draft'].trigger())
         row.addWidget(self.new_button)
         row.addWidget(self.open_button)
         row.addStretch(1)
@@ -1028,10 +1139,10 @@ class ScratchpadWindow(QMainWindow):
     def show_drafts(self):
         self.controller.flush()
         self.show_window()
-        self.drafts_dialog = DraftsDialog(self)
-        self.drafts_dialog.rejected.connect(
-            lambda: (QApplication.focusWidget() or self.open_button).setFocus())
-        self.drafts_dialog.open()
+        anchor = self.open_button if self.open_button.isVisible() else self.menu_button
+        self.drafts_dialog = DraftsDialog(self, anchor)
+        self.drafts_dialog.show()
+        self.drafts_dialog.rows.setFocus()
         return self.drafts_dialog
 
     def show_settings(self):
@@ -1039,18 +1150,6 @@ class ScratchpadWindow(QMainWindow):
         self.settings_dialog = SettingsDialog(self, self.cleanup)
         self.settings_dialog.open()
         return self.settings_dialog
-
-    def confirm_delete(self, draft, item=None, dialog=None):
-        title = draft.title or 'Untitled'
-        box = QMessageBox(QMessageBox.Warning, f'Delete “{title}”?',
-                          f'“{title}” and its saved transcripts are removed. This cannot be undone.',
-                          QMessageBox.Cancel, dialog or self)
-        delete = box.addButton('Delete', QMessageBox.DestructiveRole)
-        box.setDefaultButton(QMessageBox.Cancel)
-        box.exec()
-        if box.clickedButton() is delete and self.delete_draft(draft.id) and item is not None:
-            item.listWidget().takeItem(item.listWidget().row(item))
-        return box
 
     def delete_draft(self, draft_id):
         displayed = self.displayed_draft

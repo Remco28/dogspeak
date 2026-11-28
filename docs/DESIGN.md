@@ -182,3 +182,14 @@ After round 4 of the design review (2026-11-27):
 - Hiding Suggestions always gives the keyboard to the draft. The title's pencil
   shows only when the box has room for it; drop-down lists use a plain list view
   so their rows take the menu padding.
+
+After the review, Frank's calls (2026-11-28):
+
+- Drafts is a drop-down list under its button (with a chevron), not a dialog.
+  It closes on a pick, Escape, or a click away; Ctrl+O opens it with the
+  keyboard in the list. The open draft is marked "Open".
+- Delete asks inside its row ("Delete this draft for good?" with Keep and a red
+  Delete), because a separate box would close the list. The Delete key asks for
+  the selected row; Escape backs out of the question before closing the list.
+- No side-by-side compare of versions: not needed.
+- Settings keeps opening on OpenRouter, the provider most people will use.

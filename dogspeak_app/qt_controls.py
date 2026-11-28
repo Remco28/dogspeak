@@ -119,8 +119,16 @@ class ElidedLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setToolTip(text if len(text) > 40 else '')
 
+    def set_full(self, text):
+        self.full = text
+        self.setToolTip(text if len(text) > 40 else '')
+        self._elide()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self):
         shown = self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(0, self.width()))
         if shown != self.text():
             self.setText(shown)
