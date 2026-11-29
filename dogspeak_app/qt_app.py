@@ -278,6 +278,13 @@ class DraftsDialog(QDialog):
                 self.reject()
 
     def eventFilter(self, watched, event):
+        if (watched is self.rows and event.type() == QEvent.Resize
+                and event.size().width() != event.oldSize().width()):
+            # A list keeps the row width of its first layout, even after it narrows (Qt
+            # only redoes it for a height change). On Windows that first layout can come
+            # before the list is narrowed to fit, which left Delete past the right edge
+            # (Frank, at 200% scaling). So lay the rows out again for the new width.
+            QTimer.singleShot(0, self.rows.doItemsLayout)
         if (watched is self.rows and event.type() == QEvent.KeyPress
                 and event.key() == Qt.Key_Delete and self.rows.currentItem() is not None):
             self.ask(self.rows.currentItem())
@@ -1145,6 +1152,7 @@ class ScratchpadWindow(QMainWindow):
         self.drafts_dialog = DraftsDialog(self, anchor)
         self.drafts_dialog.show()
         self.drafts_dialog.rows.setFocus()
+        QTimer.singleShot(0, self.drafts_dialog.rows.doItemsLayout)  # at its final width
         return self.drafts_dialog
 
     def show_settings(self):

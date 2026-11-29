@@ -661,6 +661,24 @@ class QtWindowTests(unittest.TestCase):
         self.assertLessEqual(dialog.geometry().right(), w.geometry().right())
         dialog.reject()
 
+    def test_drafts_rows_fit_after_the_list_narrows(self):
+        """On Windows the rows kept a wider first layout, hiding Delete (Frank, 200%)."""
+        from PySide6.QtTest import QTest
+        self.window.editor.setPlainText('A long prompt that runs on well past the width of the list')
+        self.window._changed()
+        self.window.show()
+        dialog = self.window.show_drafts()
+        dialog.resize(900, dialog.height())
+        QApplication.processEvents()
+        dialog.resize(440, dialog.height())
+        QTest.qWait(50)
+        row = dialog.rows.itemWidget(dialog.rows.item(0))
+        delete = row.parts[1]
+        self.assertLessEqual(row.geometry().right(), dialog.rows.viewport().width())
+        self.assertLessEqual(delete.mapTo(dialog.rows.viewport(), delete.rect().topRight()).x(),
+                             dialog.rows.viewport().width())
+        dialog.reject()
+
     def test_drafts_list_stays_inside_a_narrow_window(self):
         w = self.window
         w.show()
