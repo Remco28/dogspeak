@@ -9,7 +9,7 @@ from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 try:
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QEvent, Qt, QTimer
     from PySide6.QtGui import QGuiApplication, QKeyEvent
     from PySide6.QtWidgets import QApplication
 except ImportError:  # pragma: no cover - setup.sh installs without dev dependencies
@@ -305,7 +305,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn('API key', self.window.cleanup_view.banner_text.text())
         self.assertEqual(self.window.cleanup_view.banner_button.text(), 'Open Settings')
 
-    def test_copy_and_clear_copies_keeps_the_note_and_starts_a_new_draft(self):
+    def test_copy_and_clear_keeps_a_titled_draft_and_starts_a_new_one(self):
         w, c = self.window, self.controller
         w.title_entry.setText('Login bug')
         w._changed(title=True)
@@ -318,7 +318,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertNotEqual(c.draft.id, kept)
         self.assertEqual(w.editor.text(), '')
         self.assertEqual(w.title_entry.text(), '', 'a fresh, untitled draft')
-        self.assertEqual(w.notice_text.text(), 'Copied. This draft is kept in Drafts.')
+        self.assertEqual(w.notice_text.text(), 'Copied. “Login bug” stays in Drafts.')
         self.assertFalse(w.actions_by_name['copy-clear'].isEnabled(), 'nothing left to clear')
         note = self.store.get_draft(kept)
         self.assertEqual((note.title, note.content), ('Login bug', 'line one\nline two'))
@@ -328,6 +328,60 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(w.editor.text(), 'line one\nline two')
         self.assertTrue(w.notice.isHidden())
         self.assertNotIn(fresh, [d.id for d in self.store.list_drafts()])
+
+    def test_copy_and_clear_deletes_an_untitled_draft(self):
+        w, c = self.window, self.controller
+        w.editor.setPlainText('a prompt')
+        w._changed()
+        thrown = c.draft.id
+        w.actions_by_name['copy-clear'].trigger()
+        self.assertEqual(QGuiApplication.clipboard().text(), 'a prompt')
+        self.assertEqual(w.editor.text(), '')
+        self.assertEqual(w.notice_text.text(), 'Copied and cleared.')
+        drafts = self.store.list_drafts()
+        self.assertEqual([d.id for d in drafts], [c.draft.id], 'only the fresh draft is left')
+        self.assertNotEqual(c.draft.id, thrown)
+        w.notice_button.click()  # Undo puts the text back
+        self.assertEqual(w.editor.text(), 'a prompt')
+        self.assertEqual(len(self.store.list_drafts()), 1)
+
+    def test_blank_drafts_do_not_pile_up(self):
+        w, c = self.window, self.controller
+        first = c.draft.id
+        w.actions_by_name['new-draft'].trigger()
+        self.assertEqual(c.draft.id, first, 'New on a blank draft keeps it')
+        w.editor.setPlainText('real words')
+        w._changed()
+        w.actions_by_name['new-draft'].trigger()
+        blank = c.draft.id
+        w.open_draft(first)
+        self.assertNotIn(blank, [d.id for d in self.store.list_drafts()], 'left blank, tidied')
+        self.assertEqual(len(self.store.list_drafts()), 1)
+
+    def test_drop_blank_drafts_keeps_the_open_one_and_real_writing(self):
+        c = self.controller
+        titled = self.store.create_draft('Plans')
+        self.store.create_draft()
+        written = self.store.create_draft()
+        self.store.save_draft(written.id, 'words')
+        c.drop_blank_drafts()
+        left = {d.id for d in self.store.list_drafts()}
+        self.assertEqual(left, {c.draft.id, titled.id, written.id})
+
+    def test_delete_this_draft_from_the_menu(self):
+        from PySide6.QtWidgets import QMessageBox
+        w, c = self.window, self.controller
+        self.assertIn('Delete this draft…', [a.text() for a in w.menu_button.menu().actions()])
+        w.editor.setPlainText('gone soon')
+        w._changed()
+        doomed = c.draft.id
+        QTimer.singleShot(0, lambda: next(
+            b for b in QApplication.activeModalWidget().buttons()
+            if b.text() == 'Delete').click())
+        box = w.ask_delete_open_draft()
+        self.assertIsInstance(box, QMessageBox)
+        self.assertNotIn(doomed, [d.id for d in self.store.list_drafts()])
+        self.assertEqual(w.editor.text(), '')
 
     def test_clear_leaves_the_clipboard_and_typing_removes_the_undo(self):
         w = self.window

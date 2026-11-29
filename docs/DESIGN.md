@@ -193,3 +193,13 @@ After the review, Frank's calls (2026-11-28):
   the selected row; Escape backs out of the question before closing the list.
 - No side-by-side compare of versions: not needed.
 - Settings keeps opening on OpenRouter, the provider most people will use.
+- **Copy & Clear depends on the title** (Frank, replacing the rule above). A
+  titled draft is a working document: it stays in Drafts and a fresh untitled
+  draft opens ("Copied. “Title” stays in Drafts."; Undo goes back to it). An
+  untitled draft is a throwaway, such as a prompt: it is deleted with its
+  transcripts and versions, and a fresh draft opens ("Copied and cleared.";
+  Undo puts the text back in a new untitled draft, without its versions).
+- **Blank drafts never pile up.** An empty, untitled draft is deleted when you
+  leave it, and at start-up; New on a blank draft keeps it.
+- **☰ → Delete this draft…** deletes the open draft after a warning box; the
+  Drafts list keeps its per-row Delete.

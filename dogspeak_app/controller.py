@@ -497,6 +497,31 @@ class Controller:
             self._select(drafts[0] if drafts else self.store.create_draft())
         return True
 
+    @staticmethod
+    def is_blank(title, content):
+        """An empty, untitled draft: nothing in it worth keeping."""
+        return not content.strip() and title.strip() in ('', 'Untitled')
+
+    def drop_if_blank(self, draft_id):
+        """Delete a draft that is not the open one, if it is blank and nothing is headed
+        for it. Returns True if it went."""
+        if draft_id == self.draft.id:
+            return False
+        try:
+            draft = self.store.get_draft(draft_id)
+        except KeyError:
+            return False
+        if not self.is_blank(draft.title, draft.content):
+            return False
+        try:
+            return self.delete_draft(draft_id)
+        except RuntimeError:  # a transcript is on its way to it
+            return False
+
+    def drop_blank_drafts(self):
+        """Tidy away every blank draft except the open one."""
+        return [dr.id for dr in self.store.list_drafts() if self.drop_if_blank(dr.id)]
+
     def _cancel_capture(self):
         with self._recorder_lock:
             self.recorder.cancel()

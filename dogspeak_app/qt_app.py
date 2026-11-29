@@ -171,7 +171,7 @@ class DraftsDialog(QDialog):
         self.rows.itemClicked.connect(self._open)
         layout.addWidget(self.rows)
         drafts = window.controller.store.list_drafts()
-        # Empty drafts (Copy & Clear leaves one) go last, so the first row is real writing.
+        # Empty drafts go last, so the first row is real writing.
         for draft in sorted(drafts, key=lambda dr: not dr.content.strip()):
             self._add(draft)
         self.rows.setCurrentRow(0)
@@ -301,7 +301,7 @@ class DraftsDialog(QDialog):
 
     def _open(self, item):
         draft_id = item.data(Qt.UserRole)
-        self.main.perform(lambda: self.main.controller.open_draft(draft_id))
+        self.main.perform(lambda: self.main.open_draft(draft_id))
         self.accept()
         self.main.editor.setFocus()
 
@@ -456,11 +456,12 @@ class ScratchpadWindow(QMainWindow):
     def _build_actions(self):
         self.actions_by_name = {}
         for name, text, slot, keys in [
-            ('new-draft', 'New draft', lambda: self.controller.new_draft(), 'Ctrl+N'),
+            ('new-draft', 'New draft', self.new_draft, 'Ctrl+N'),
             ('open-draft', 'Open a draft…', self.show_drafts, 'Ctrl+O'),
             ('copy-all', 'Copy all', self.copy_all_and_say, 'Ctrl+Shift+C'),
             ('copy-clear', 'Copy && Clear', self.copy_and_clear, 'Ctrl+Shift+X'),
             ('clear', 'Clear', self.clear_text, None),
+            ('delete-draft', 'Delete this draft…', self.ask_delete_open_draft, None),
             ('toggle-recording', 'Record', self.toggle_recording, IN_WINDOW_SHORTCUT),
             ('clean-up', 'Clean up', lambda: self.cleanup.start(), 'Ctrl+Shift+L'),
             ('settings', 'Settings…', self.show_settings, 'Ctrl+,'),
@@ -546,7 +547,7 @@ class ScratchpadWindow(QMainWindow):
         for name in ('undo', 'redo'):
             menu.addAction(self.actions_by_name[name])
         menu.addSeparator()
-        for name in ('copy-all', 'copy-clear', 'clear'):
+        for name in ('copy-all', 'copy-clear', 'clear', 'delete-draft'):
             menu.addAction(self.actions_by_name[name])
         menu.addSeparator()
         for name in ('move-line-up', 'move-line-down'):
@@ -664,7 +665,8 @@ class ScratchpadWindow(QMainWindow):
         self.copy_clear_button = QPushButton('Copy && Clear')
         self.copy_clear_button.setObjectName('copyClearBtn')
         self.copy_clear_button.setToolTip(
-            'Copy all text and start a new draft; this one stays in Drafts (Ctrl+Shift+X)')
+            'Copy all text and start afresh. A draft with a title stays in Drafts; '
+            'an untitled one is deleted (Ctrl+Shift+X)')
         self.copy_clear_button.setAccessibleName('Copy and clear')
         self.copy_clear_button.setCursor(Qt.PointingHandCursor)
         self.copy_clear_button.clicked.connect(lambda: self.actions_by_name['copy-clear'].trigger())
@@ -861,7 +863,7 @@ class ScratchpadWindow(QMainWindow):
         return tray
 
     def _new_from_tray(self):
-        self.controller.new_draft()
+        self.new_draft()
         self.show_window()
 
     # Shortcut
@@ -1151,6 +1153,45 @@ class ScratchpadWindow(QMainWindow):
         self.settings_dialog.open()
         return self.settings_dialog
 
+    def _blank(self):
+        c = self.controller
+        return c.is_blank(c.title, c.content)
+
+    def _drop_blank(self, draft_id):
+        """A blank draft you leave is tidied away, so Drafts holds only real writing."""
+        if self.controller.drop_if_blank(draft_id):
+            self.documents.pop(draft_id, None)
+
+    def new_draft(self):
+        c = self.controller
+        if not self._blank():  # a blank draft already is a new one
+            left = c.draft.id
+            c.new_draft()
+            self._drop_blank(left)
+        self.editor.setFocus()
+
+    def open_draft(self, draft_id):
+        c = self.controller
+        left = c.draft.id
+        c.open_draft(draft_id)
+        self._drop_blank(left)
+
+    def ask_delete_open_draft(self):
+        c = self.controller
+        c.flush()
+        title = c.title.strip()
+        name = f'“{title}”' if title and title != UNTITLED else 'this draft'
+        box = QMessageBox(QMessageBox.Warning, f'Delete {name}?',
+                          f'Delete {name}, with its transcripts and versions? '
+                          'This can’t be undone.', QMessageBox.Cancel, self)
+        delete = box.addButton('Delete', QMessageBox.DestructiveRole)
+        box.setDefaultButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is delete:
+            self.delete_draft(c.draft.id)
+            self.editor.setFocus()
+        return box
+
     def delete_draft(self, draft_id):
         displayed = self.displayed_draft
         if self.perform(lambda: self.controller.delete_draft(draft_id)):
@@ -1182,6 +1223,9 @@ class ScratchpadWindow(QMainWindow):
         for name in ('copy-clear', 'clear'):
             self.actions_by_name[name].setEnabled(enabled)
         self.copy_clear_button.setEnabled(enabled)
+        c = self.controller
+        self.actions_by_name['delete-draft'].setEnabled(not (
+            self.closing or c.closed or c.recording_job or c.pending or self.cleanup.busy))
         has_text = bool(self.editor.text())
         self.actions_by_name['copy-all'].setEnabled(has_text)
         self.copy_all_button.setEnabled(has_text)
@@ -1225,22 +1269,30 @@ class ScratchpadWindow(QMainWindow):
         if copied is None or copied.replace('\r\n', '\n') != text:
             self.show_notice('Clipboard could not be verified. Text kept.')
             return False
-        # The copied note stays in Drafts as it is; the next note starts fresh
-        # (Frank, 2026-11-27). Undo goes back to it.
+        # A titled draft is a working document: it stays in Drafts and the next note
+        # starts fresh. An untitled one is a throwaway (a prompt, a message): it is
+        # deleted, so Drafts does not fill up with them (Frank, 2026-11-28).
         c = self.controller
-        kept = c.draft.id
+        c.flush()
+        kept, title = c.draft.id, c.title.strip()
         c.new_draft()
         fresh = c.draft.id
-        self.editor.setFocus()
+        if title and title != UNTITLED:
+            def back():
+                self.open_draft(kept)
+                self.editor.setFocus()
+            self.show_notice(f'Copied. “{title}” stays in Drafts.', 'Undo',
+                             lambda: self.perform(back), seconds=10)
+        else:
+            self.delete_draft(kept)
 
-        def back():
-            c.open_draft(kept)
-            empty = c.store.get_draft(fresh)
-            if not empty.content and empty.title == UNTITLED:
-                c.delete_draft(fresh)
-            self.editor.setFocus()
-        self.show_notice('Copied. This draft is kept in Drafts.', 'Undo',
-                         lambda: self.perform(back), seconds=10)
+            def back():  # the text comes back as a new untitled draft
+                if c.draft.id != fresh or self.editor.text():
+                    self.new_draft()
+                self.editor.textCursor().insertText(text)
+                self.editor.setFocus()
+            self.show_notice('Copied and cleared.', 'Undo', lambda: self.perform(back), seconds=10)
+        self.editor.setFocus()
         self._update_clear_actions()
         return True
 
@@ -1684,6 +1736,7 @@ def main(argv=None):
                             dispatch=dispatcher, spawn=background, clock=time.monotonic)
     cleanup = Cleanup(controller, keyring)
     window = ScratchpadWindow(controller, list_sources, cleanup, hotkeys_factory)
+    window.perform(controller.drop_blank_drafts)  # left by older versions or a crash
     instance.on_command = lambda cmd: run_command(window, cmd)
 
     def shutdown():
