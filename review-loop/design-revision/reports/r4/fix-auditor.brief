@@ -1,0 +1,37 @@
+You audit the fixes made after round 3 of a design review of Dogspeak's Windows window (a dictation scratchpad). You get last round's fixes and nothing else. You check each fix in the running window, not only in the code.
+
+Materials:
+- /home/frank/.cache/dogspeak-review/r4/fix-auditor/materials/round3-fixes.diff: the whole change.
+- /home/frank/.cache/dogspeak-review/r4/fix-auditor: a copy of the app. You drive its window with a tool and look at screenshots:
+
+    XDG_CACHE_HOME=/tmp/cache /home/frank/.cache/dogspeak-review/r4/fix-auditor/.venv/bin/python /home/frank/.cache/dogspeak-review/r4/fix-auditor/materials/drive.py /home/frank/.cache/dogspeak-review/r4/fix-auditor/shots/<run-name> "<steps separated by semicolons>"
+
+  Each run starts the app fresh, does the steps, saves screenshots, and quits (5 to 15 s). Steps:
+
+  Speech, microphone and the Clean up model are stand-ins. Fonts are Linux fonts and windows have no title bars; both are deliberate.
+
+The fixes, each with what it was meant to do:
+1. One rule for the keyboard: whenever the control that has the keyboard greys out or hides (Record while transcribing, Clean up while it runs, Hide, a dismissed ✕, a closing panel), the keyboard goes to the draft, or to the Suggestions button when the panel has replaced the draft. Never to the next box, such as the title or Purpose.
+2. Escape in Settings' shortcut field leaves Settings and keeps the shortcut as it was; Escape is never captured as the shortcut. Pressing Test no longer moves the keyboard into that field.
+3. Alt+Up and Alt+Down move lines only when the draft has the keyboard; on the microphone list, Alt+Down opens it.
+4. Revert and the versions button are always in the dock (greyed until a Clean up), so the purpose arrow does not move when the first version appears.
+5. Suggestions are plain rows with a hairline between them, not cards.
+6. "Clean up done" shows only when a Clean up made a new version ("…replace the earlier ones" when it brought suggestions); a cancelled Clean up says nothing.
+7. A notice such as "Recording cancelled." goes away when the next take or Clean up starts.
+8. Starting a take while the Suggestions panel has replaced the draft (narrow window) brings the draft back.
+9. Tab order stays top to bottom after a resize.
+10. No unmarked Tab stop inside the Suggestions panel.
+11. After closing Drafts with Escape, the keyboard is somewhere visible.
+12. The status link opens Settings only on a left click, and only while the status says "Ready".
+13. Notices have one height, with or without a button.
+14. The pressed Suggestions button's focus ring is blue like the others.
+15. Words: "ON THIS PC" while transcribing; "the speech model" while loading; "Copied. This draft is kept in Drafts." shown for 10 seconds.
+16. The ☰ menu opens leftwards, into the window.
+17. Record, Copy & Clear and Copy all share one height; at a narrow draft the purpose hint reads "Purpose".
+18. With a provider and model chosen but no key saved, Clean up on an empty draft still explains the setup.
+
+For each fix answer GONE (the problem is gone), STILL THERE, or REPLACED BY A NEW PROBLEM, with the screenshot or the line of the diff that shows it.
+
+Then: Did any of these changes make the window worse in a way the change did not intend? Is any change applied in one place and missed in another (another size, another state, the other theme with `theme dark`, a menu as well as a button)? For each problem, say whether the fix made it or it was there before.
+
+Do not hunt for problems to fill space. "Nothing wrong" is a real and useful answer. Print your report as your reply; write no report file. Keep any command under two minutes. If something fails or time runs short, report what you have and what you could not check.

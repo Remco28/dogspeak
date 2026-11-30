@@ -9,7 +9,7 @@ from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 try:
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QEvent, Qt, QTimer
     from PySide6.QtGui import QGuiApplication, QKeyEvent
     from PySide6.QtWidgets import QApplication
 except ImportError:  # pragma: no cover - setup.sh installs without dev dependencies
@@ -176,6 +176,7 @@ class QtWindowTests(unittest.TestCase):
     def test_recording_shows_the_pill_and_holds_enter_and_esc_until_done(self):
         self.window.show()
         self.ready()
+        self.controller.focused = lambda: False  # recording for another app
         self.window.editor.setPlainText('Hello world')
         self.window.editor.moveCursor(self.window.editor.textCursor().MoveOperation.End)
         self.window.last_edit = float('-inf')  # not typing
@@ -218,7 +219,7 @@ class QtWindowTests(unittest.TestCase):
         self.record_and_transcribe('From elsewhere.')
         self.assertEqual(self.window.editor.text(), 'First line\n\nFrom elsewhere.')
         self.assertEqual(QGuiApplication.clipboard().text(), 'From elsewhere.')
-        self.assertEqual(self.window.pill.hint, 'Copied · paste with Ctrl+V')
+        self.assertEqual(self.window.pill.hint, 'Copied · paste with Ctrl+V · also in the draft')
 
     def test_result_waits_while_typing(self):
         self.window.show()
@@ -239,7 +240,16 @@ class QtWindowTests(unittest.TestCase):
         QApplication.sendEvent(self.window.editor, event)
         self.assertIsNone(self.controller.recording_job)
         self.assertEqual(self.controller.outcome, 'cancelled')
-        self.assertEqual(self.window.pill.title, 'Cancelled')
+        self.assertFalse(self.window.pill.isVisible(), 'the window is in front: no pill')
+
+    def test_the_pill_stays_away_while_dogspeak_is_in_front(self):
+        """The status strip already says it; the pill is for dictating into other apps."""
+        self.ready()
+        self.window.toggle_recording()
+        self.assertFalse(self.window.pill.isVisible())
+        self.controller.focused = lambda: False
+        self.controller.tick()
+        self.assertTrue(self.window.pill.isVisible())
 
     def test_refused_shortcut_from_another_app_explains_on_the_pill(self):
         self.window.toggle_recording()  # still loading
@@ -295,29 +305,83 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn('API key', self.window.cleanup_view.banner_text.text())
         self.assertEqual(self.window.cleanup_view.banner_button.text(), 'Open Settings')
 
-    def test_copy_and_clear_copies_then_clears_as_one_undo_step(self):
-        w = self.window
+    def test_copy_and_clear_keeps_a_titled_draft_and_starts_a_new_one(self):
+        w, c = self.window, self.controller
         w.title_entry.setText('Login bug')
         w._changed(title=True)
         w.editor.setPlainText('line one\nline two')
         w._changed()
+        kept = c.draft.id
         self.assertTrue(w.actions_by_name['copy-clear'].isEnabled())
         w.actions_by_name['copy-clear'].trigger()
         self.assertEqual(QGuiApplication.clipboard().text(), 'line one\nline two')
+        self.assertNotEqual(c.draft.id, kept)
         self.assertEqual(w.editor.text(), '')
-        self.assertEqual(w.title_entry.text(), 'Login bug')
-        self.assertFalse(w.notice.isHidden())
-        self.assertEqual(w.notice_text.text(), 'Copied and cleared')
+        self.assertEqual(w.title_entry.text(), '', 'a fresh, untitled draft')
+        self.assertEqual(w.notice_text.text(), 'Copied. “Login bug” stays in Drafts.')
         self.assertFalse(w.actions_by_name['copy-clear'].isEnabled(), 'nothing left to clear')
-        self.controller.flush()
-        self.assertEqual(self.store.get_draft(self.controller.draft.id).content, '')
-        self.assertEqual(self.store.get_draft(self.controller.draft.id).title, 'Login bug')
-        w.notice_button.click()
+        note = self.store.get_draft(kept)
+        self.assertEqual((note.title, note.content), ('Login bug', 'line one\nline two'))
+        fresh = c.draft.id
+        w.notice_button.click()  # Undo: back to the note, and the empty draft goes
+        self.assertEqual(c.draft.id, kept)
         self.assertEqual(w.editor.text(), 'line one\nline two')
         self.assertTrue(w.notice.isHidden())
+        self.assertNotIn(fresh, [d.id for d in self.store.list_drafts()])
+
+    def test_copy_and_clear_deletes_an_untitled_draft(self):
+        w, c = self.window, self.controller
+        w.editor.setPlainText('a prompt')
+        w._changed()
+        thrown = c.draft.id
         w.actions_by_name['copy-clear'].trigger()
-        w.editor.undo()  # Ctrl+Z also brings it back
-        self.assertEqual(w.editor.text(), 'line one\nline two')
+        self.assertEqual(QGuiApplication.clipboard().text(), 'a prompt')
+        self.assertEqual(w.editor.text(), '')
+        self.assertEqual(w.notice_text.text(), 'Copied and cleared.')
+        drafts = self.store.list_drafts()
+        self.assertEqual([d.id for d in drafts], [c.draft.id], 'only the fresh draft is left')
+        self.assertNotEqual(c.draft.id, thrown)
+        w.notice_button.click()  # Undo puts the text back
+        self.assertEqual(w.editor.text(), 'a prompt')
+        self.assertEqual(len(self.store.list_drafts()), 1)
+
+    def test_blank_drafts_do_not_pile_up(self):
+        w, c = self.window, self.controller
+        first = c.draft.id
+        w.actions_by_name['new-draft'].trigger()
+        self.assertEqual(c.draft.id, first, 'New on a blank draft keeps it')
+        w.editor.setPlainText('real words')
+        w._changed()
+        w.actions_by_name['new-draft'].trigger()
+        blank = c.draft.id
+        w.open_draft(first)
+        self.assertNotIn(blank, [d.id for d in self.store.list_drafts()], 'left blank, tidied')
+        self.assertEqual(len(self.store.list_drafts()), 1)
+
+    def test_drop_blank_drafts_keeps_the_open_one_and_real_writing(self):
+        c = self.controller
+        titled = self.store.create_draft('Plans')
+        self.store.create_draft()
+        written = self.store.create_draft()
+        self.store.save_draft(written.id, 'words')
+        c.drop_blank_drafts()
+        left = {d.id for d in self.store.list_drafts()}
+        self.assertEqual(left, {c.draft.id, titled.id, written.id})
+
+    def test_delete_this_draft_from_the_menu(self):
+        from PySide6.QtWidgets import QMessageBox
+        w, c = self.window, self.controller
+        self.assertIn('Delete this draft…', [a.text() for a in w.menu_button.menu().actions()])
+        w.editor.setPlainText('gone soon')
+        w._changed()
+        doomed = c.draft.id
+        QTimer.singleShot(0, lambda: next(
+            b for b in QApplication.activeModalWidget().buttons()
+            if b.text() == 'Delete').click())
+        box = w.ask_delete_open_draft()
+        self.assertIsInstance(box, QMessageBox)
+        self.assertNotIn(doomed, [d.id for d in self.store.list_drafts()])
+        self.assertEqual(w.editor.text(), '')
 
     def test_clear_leaves_the_clipboard_and_typing_removes_the_undo(self):
         w = self.window
@@ -382,6 +446,327 @@ class QtWindowTests(unittest.TestCase):
         view.panel_button.click()
         self.assertFalse(view.panel.isHidden())
 
+    def test_hiding_the_suggestions_does_not_hand_the_keyboard_to_the_title(self):
+        """The next key would replace the title (round 1 of the design review)."""
+        self.window.show()
+        self.window.title_entry.setText('Bug report')
+        from PySide6.QtWidgets import QToolButton
+        view = self.window.cleanup_view
+        hide = next(b for b in view.panel.findChildren(QToolButton) if b.text() == 'Hide')
+        self.window.activateWindow()
+        QApplication.processEvents()
+        hide.setFocus()
+        QApplication.processEvents()
+        hide.click()
+        QApplication.processEvents()
+        self.assertTrue(view.panel.isHidden())
+        self.assertIsNot(self.window.focusWidget(), self.window.title_entry)
+
+    def test_a_new_draft_has_an_empty_title_with_a_hint_saying_what_it_is(self):
+        self.assertEqual(self.window.title_entry.text(), '')
+        self.assertEqual(self.window.title_entry.placeholderText(), 'Draft title')
+        self.window.title_entry.textEdited.emit('Monday')
+        self.window.title_entry.setText('Monday')
+        self.window.title_entry.textEdited.emit('Monday')
+        self.controller.flush()
+        self.assertEqual(self.store.get_draft(self.controller.draft.id).title, 'Monday')
+
+    def test_an_empty_draft_greys_out_copy_and_clean_up(self):
+        self.ready()
+        w = self.window
+        self.assertFalse(w.copy_all_button.isEnabled())
+        self.assertTrue(w.cleanup_view.clean_button.isEnabled(),
+                        'before setup, pressing Clean up explains the setup')
+        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+        w._update_clear_actions()
+        self.assertTrue(w.cleanup_view.clean_button.isEnabled(), 'no key yet: still explains')
+        self.keyring.set('https://api.anthropic.com', 'sk-test')
+        w.cleanup_view.key_checked_for = None
+        w._update_clear_actions()
+        self.assertFalse(w.cleanup_view.clean_button.isEnabled())
+        w.editor.setPlainText('Some words')
+        self.assertTrue(w.copy_all_button.isEnabled())
+        self.assertTrue(w.cleanup_view.clean_button.isEnabled())
+
+    def test_tab_leaves_the_draft_and_ctrl_tab_types_a_tab(self):
+        self.window.show()
+        editor = self.window.editor
+        editor.setFocus()
+        QApplication.sendEvent(editor, QKeyEvent(QEvent.KeyPress, Qt.Key_Tab, Qt.ControlModifier))
+        self.assertEqual(editor.text(), '\t')
+        self.assertTrue(editor.tabChangesFocus())
+
+    def test_menu_undo_cannot_touch_a_draft_that_clean_up_has_locked(self):
+        w = self.window
+        w.editor.setPlainText('')
+        w.editor.insertPlainText('typed')
+        self.assertTrue(w.actions_by_name['undo'].isEnabled())
+        w.set_locked(True)
+        self.assertFalse(w.actions_by_name['undo'].isEnabled())
+        w.actions_by_name['undo'].trigger()
+        self.assertEqual(w.editor.text(), 'typed')
+        w.set_locked(False)
+
+    def test_cancelling_with_dogspeak_in_front_says_so_in_the_window(self):
+        self.ready()
+        self.window.toggle_recording()
+        self.controller.cancel_recording()
+        self.controller.tick()
+        self.assertFalse(self.window.notice.isHidden())
+        self.assertEqual(self.window.notice_text.text(), 'Recording cancelled.')
+
+    def test_the_microphone_tooltip_names_the_chosen_microphone(self):
+        self.window.microphone.setCurrentIndex(1)
+        self.assertEqual(self.window.microphone.toolTip(), 'Microphone: USB microphone')
+
+    def test_the_ready_status_opens_settings_at_the_shortcut(self):
+        self.ready()
+        w = self.window
+        self.assertTrue(w.status_label.property('link'))
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QMouseEvent
+        event = QMouseEvent(QEvent.MouseButtonRelease, QPointF(5, 5), QPointF(5, 5),
+                            Qt.LeftButton, Qt.NoButton, Qt.NoModifier)
+        self.assertTrue(w.eventFilter(w.status_label, event))
+        self.assertIsNotNone(w.settings_dialog)
+        w.settings_dialog.reject()
+
+    def test_the_setup_banner_can_be_dismissed(self):
+        view = self.window.cleanup_view
+        self.window.editor.setPlainText('text')
+        self.cleanup.start()
+        self.assertFalse(view.banner.isHidden())
+        view._dismiss_banner()
+        self.assertTrue(view.banner.isHidden())
+
+    def test_the_suggestions_button_and_panel_agree_at_every_width(self):
+        view = self.window.cleanup_view
+        for width in (1040, 740, 700, 683, 640, 500):
+            self.window.resize(width, 700)
+            self.window._apply_responsive_layout(width)
+            for _ in range(2):
+                view.panel_button.click()
+                with self.subTest(width=width):
+                    self.assertEqual(view.panel_button.isChecked(), not view.panel.isHidden())
+
+    def test_a_button_that_greys_out_hands_the_keyboard_to_the_draft(self):
+        """The one rule (design review round 3): never to the next box, such as Purpose."""
+        w = self.window
+        w.show()
+        w.activateWindow()
+        self.ready()
+        w.record_button.setFocus()
+        QApplication.processEvents()
+        w.record_button.setEnabled(False)
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertIs(w.focusWidget(), w.editor)
+        w.record_button.setEnabled(True)
+
+    def test_escape_in_the_shortcut_field_leaves_settings_and_keeps_the_shortcut(self):
+        dialog = self.window.show_settings()
+        dialog.shortcut.setFocus()
+        QApplication.processEvents()
+        QApplication.sendEvent(dialog.shortcut, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        QApplication.processEvents()
+        self.assertEqual(dialog.shortcut.keySequence().toString(), 'Ctrl+Alt+R')
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(self.hotkeys.shortcut, 'Ctrl+Alt+R')
+
+    def test_a_cancelled_clean_up_does_not_say_done(self):
+        view = self.window.cleanup_view
+        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+        self.keyring.set('https://api.anthropic.com', 'sk-test')
+        self.window.editor.setPlainText('um some words')
+        self.window._changed()
+        self.cleanup.spawn = lambda fn: None  # the request never returns
+        self.assertTrue(self.cleanup.start())
+        self.cleanup.cancel()
+        self.assertNotIn('Clean up done', self.window.notice_text.text() if not
+                         self.window.notice.isHidden() else '')
+        self.assertTrue(view.version_menu.isVisibleTo(self.window) or view.compact)
+
+    def test_the_status_links_to_settings_only_when_it_says_ready(self):
+        self.ready()
+        self.assertTrue(self.window.status_label.property('link'))
+        self.controller.message = 'No speech detected'
+        self.window.render_status()
+        self.assertFalse(self.window.status_label.property('link'))
+
+    def test_alt_down_moves_lines_only_in_the_draft(self):
+        action = self.window.actions_by_name['move-line-down']
+        self.assertEqual(action.shortcutContext(), Qt.WidgetShortcut)
+        self.assertIn(action, self.window.editor.actions())
+        self.assertNotIn(action, self.window.actions())
+
+    def test_hide_in_a_narrow_window_gives_the_keyboard_back_to_the_draft(self):
+        from PySide6.QtWidgets import QToolButton
+        w, view = self.window, self.window.cleanup_view
+        w.show()
+        w.activateWindow()
+        w.resize(500, 700)
+        w._apply_responsive_layout(500)
+        view.panel_button.click()  # the panel replaces the draft
+        hide = next(b for b in view.panel.findChildren(QToolButton) if b.text() == 'Hide')
+        hide.setFocus()
+        QApplication.processEvents()
+        hide.click()
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertFalse(w.stage.isHidden())
+        self.assertIs(w.focusWidget(), w.editor)
+
+    def test_hide_by_mouse_in_a_narrow_window_gives_the_keyboard_to_the_draft(self):
+        """A click on Hide does not take the keyboard from the Suggestions button."""
+        w, view = self.window, self.window.cleanup_view
+        w.show()
+        w.activateWindow()
+        w.resize(500, 700)
+        w._apply_responsive_layout(500)
+        view.panel_button.click()
+        view.panel_button.setFocus()
+        QApplication.processEvents()
+        view.show_panel(False)  # what Hide does
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertIs(w.focusWidget(), w.editor)
+
+    def test_an_empty_draft_without_a_key_asks_for_the_key(self):
+        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+        self.assertFalse(self.cleanup.start())
+        self.assertEqual(self.cleanup.problem, ('setup', 'Clean up needs an API key'))
+
+    def test_empty_drafts_list_last(self):
+        from dogspeak_app.qt_app import DraftsDialog
+        self.window.editor.setPlainText('Real words')
+        self.window._changed()
+        self.controller.new_draft()  # empty, and the newest
+        dialog = DraftsDialog(self.window)
+        first = dialog.rows.itemWidget(dialog.rows.item(0))
+        from PySide6.QtWidgets import QLabel
+        self.assertIn('Real words', ' '.join(l.text() for l in first.findChildren(QLabel)))
+        dialog.reject()
+
+    def test_drafts_drops_down_under_its_button(self):
+        w = self.window
+        w.show()
+        w.resize(1000, 700)
+        w._apply_responsive_layout(1000)
+        QApplication.processEvents()
+        dialog = w.show_drafts()
+        self.assertEqual(dialog.windowType(), Qt.Popup)
+        under = w.open_button.mapToGlobal(w.open_button.rect().bottomLeft())
+        self.assertEqual(dialog.x(), under.x())
+        self.assertGreater(dialog.y(), under.y())
+        self.assertLessEqual(dialog.geometry().right(), w.geometry().right())
+        dialog.reject()
+
+    def test_drafts_rows_fit_after_the_list_narrows(self):
+        """On Windows the rows kept a wider first layout, hiding Delete (Frank, 200%)."""
+        from PySide6.QtTest import QTest
+        self.window.editor.setPlainText('A long prompt that runs on well past the width of the list')
+        self.window._changed()
+        self.window.show()
+        dialog = self.window.show_drafts()
+        dialog.resize(900, dialog.height())
+        QApplication.processEvents()
+        dialog.resize(440, dialog.height())
+        QTest.qWait(50)
+        row = dialog.rows.itemWidget(dialog.rows.item(0))
+        delete = row.parts[1]
+        self.assertLessEqual(row.geometry().right(), dialog.rows.viewport().width())
+        self.assertLessEqual(delete.mapTo(dialog.rows.viewport(), delete.rect().topRight()).x(),
+                             dialog.rows.viewport().width())
+        dialog.reject()
+
+    def test_drafts_list_stays_inside_a_narrow_window(self):
+        w = self.window
+        w.show()
+        w.resize(400, 700)
+        w._apply_responsive_layout(400)
+        QApplication.processEvents()
+        dialog = w.show_drafts()
+        self.assertGreaterEqual(dialog.x(), w.geometry().left())
+        self.assertLessEqual(dialog.geometry().right(), w.geometry().right())
+        dialog.reject()
+
+    def test_deleting_from_the_drafts_list_asks_in_the_row(self):
+        from dogspeak_app.qt_app import ASK_DELETE
+        first = self.controller.draft.id
+        self.window.editor.setPlainText('Keep me')
+        self.window._changed()
+        self.controller.new_draft()
+        self.window.editor.setPlainText('Delete me')
+        self.window._changed()
+        dialog = self.window.show_drafts()
+        item = next(dialog.rows.item(i) for i in range(dialog.rows.count())
+                    if dialog.rows.item(i).data(Qt.UserRole) != first)
+        preview, delete, keep, sure = dialog.rows.itemWidget(item).parts
+        delete.click()
+        self.assertEqual(preview.full, ASK_DELETE)
+        self.assertFalse(sure.isHidden())
+        QApplication.sendEvent(dialog, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+        self.assertTrue(sure.isHidden(), 'Escape backs out of the question, not the list')
+        self.assertEqual(preview.full, 'Delete me')
+        self.assertEqual(dialog.rows.count(), 2)
+        delete.click()
+        sure.click()
+        self.assertEqual(dialog.rows.count(), 1)
+        self.assertEqual([dr.id for dr in self.store.list_drafts()], [first])
+        dialog.reject()
+
+    def test_copy_all_says_it_copied(self):
+        self.window.editor.setPlainText('Some words')
+        self.window._changed()
+        self.window.actions_by_name['copy-all'].trigger()
+        self.assertEqual(QGuiApplication.clipboard().text(), 'Some words')
+        self.assertIn('Copied', self.window.notice_text.text())
+
+    def test_backspace_clears_the_shortcut_field_instead_of_becoming_the_shortcut(self):
+        dialog = self.window.show_settings()
+        QApplication.sendEvent(dialog.shortcut, QKeyEvent(QEvent.KeyPress, Qt.Key_Backspace, Qt.NoModifier))
+        self.assertEqual(dialog.shortcut.keySequence().toString(), '')
+        dialog.shortcut.setKeySequence(dialog.shortcut_before)
+        dialog.reject()
+
+    def test_undo_and_redo_are_in_the_main_menu(self):
+        names = [a.text() for a in self.window.menu_button.menu().actions()]
+        self.assertIn('Undo', names)
+        self.assertIn('Redo', names)
+        editor = self.window.editor
+        editor.setPlainText('')
+        editor.insertPlainText('kept')
+        self.window.actions_by_name['undo'].trigger()
+        self.assertEqual(editor.text(), '')
+
+    def test_half_a_laptop_screen_keeps_the_draft_and_a_narrower_panel(self):
+        view = self.window.cleanup_view
+        self.window.resize(683, 700)
+        self.window._apply_responsive_layout(683)
+        self.assertFalse(view.panel.isHidden())
+        self.assertFalse(self.window.stage.isHidden())
+        self.assertEqual(view.panel.width() if view.panel.width() else view.panel.maximumWidth(), 240)
+
+    def test_a_narrow_window_swaps_the_suggestions_with_the_draft(self):
+        """Side by side, both would be cut off below the draft's minimum width."""
+        view = self.window.cleanup_view
+        self.window.resize(500, 600)
+        self.window._apply_responsive_layout(500)
+        self.assertTrue(view.panel.isHidden())
+        self.assertFalse(self.window.stage.isHidden())
+        self.assertFalse(view.panel_button.isChecked())
+        view.panel_button.click()
+        self.assertFalse(view.panel.isHidden())
+        self.assertTrue(self.window.stage.isHidden())
+        view.panel_button.click()
+        self.assertTrue(view.panel.isHidden())
+        self.assertFalse(self.window.stage.isHidden())
+        self.assertEqual(self.store.get_setting('suggestions_panel', '1'), '1',
+                         'swapping in a narrow window keeps the saved choice')
+        self.window.resize(1040, 700)
+        self.window._apply_responsive_layout(1040)
+        self.assertFalse(view.panel.isHidden())
+
     def test_settings_saves_the_key_and_refuses_a_taken_shortcut(self):
         from PySide6.QtGui import QKeySequence
         self.hotkeys.refuse = {'Ctrl+Alt+P'}
@@ -419,16 +804,17 @@ class QtWindowTests(unittest.TestCase):
 
     def test_hero_strip_surfaces_loading_on_air_cap_and_external_llm(self):
         w = self.window
-        # Model loading shows WARMING UP lamp, puppy mascot and meter
+        self.controller.focused = lambda: False  # the pill checks below are for other apps
+        # Model loading shows the WARMING UP lamp and the meter
         self.assertEqual(w.state_lamp.text(), 'WARMING UP')
-        self.assertFalse(w.tape_meter.isHidden())
+        self.assertNotEqual(w.tape_meter.mode, 'hidden')
         self.assertEqual(w.tape_meter.mode, 'loading')
 
-        # Ready shifts to STANDBY with 1:55/take hardware spec and hides meter
+        # Ready shifts to STANDBY with the per-take limit and blanks the meter
         self.ready()
         self.assertEqual(w.state_lamp.text(), 'STANDBY')
-        self.assertEqual(w.timer_label.text(), '1:55 / take')
-        self.assertTrue(w.tape_meter.isHidden())
+        self.assertEqual(w.timer_label.text(), 'Up to 1:55 per take')
+        self.assertEqual(w.tape_meter.mode, 'hidden')
 
         # Recording shows ON AIR lamp, M:SS / 1:55 readout and filled tape meter
         now = [100.0]
@@ -468,12 +854,13 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(w.tape_meter.mode, 'llm')
         self.cleanup.busy = None
 
-    def test_narrow_window_switches_dock_to_two_rows_without_clipping(self):
+    def test_the_dock_uses_two_rows_at_every_width(self):
+        """One row never fits within the dock's maximum width (design review round 2)."""
         w = self.window
         w.cleanup_view.show_panel(False)
-        w.resize(1000, 700)
-        w._apply_responsive_layout(1000)
-        self.assertTrue(w.dock_row2_widget.isHidden())
+        w.resize(1300, 700)
+        w._apply_responsive_layout(1300)
+        self.assertFalse(w.dock_row2_widget.isHidden())
         w.resize(450, 700)
         w._apply_responsive_layout(450)
         self.assertFalse(w.dock_row2_widget.isHidden())

@@ -1,0 +1,17 @@
+The five jobs were possible, though comparing versions took manual effort. I used six fresh runs in total; the counts below include runs used to explore a job, so they overlap.
+
+1. **Clean up for an email — done, 1 run.** I typed “Email to a colleague” in Purpose and pressed Clean up. It confirmed completion and showed version 3 of 3. The stand-in model joined the two paragraphs but did not make the text visibly email-like, so this does not establish how well the real model follows the purpose. [Cleaned draft]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/email/cleaned.png)
+
+2. **Find what changed — done manually, 2 runs.** I opened the version menu, then selected version 2 and compared it with version 3. The visible change was that the paragraph break disappeared. I hesitated because I expected a direct comparison, but the menu offered versions without showing their differences; I had to remember the text while switching. [Version menu]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/versions/menu.png) · [Earlier version]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/compare/previous.png)
+
+3. **Return to the earlier version, then the cleaned one — done, 2 runs.** I first explored the version menu, then selected version 2 and selected version 3 again. I used the version list rather than the separate Revert button. Both selections displayed the expected text and version number. [Earlier version]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/compare/previous.png) · [Returned to cleaned version]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/compare/return.png)
+
+4. **Dictate a missing detail and dismiss its suggestion — done, 1 run.** From the starting draft, I recorded “I tried an iPhone 13 and a Pixel 7.” It appeared in the draft. I clicked the × beside “Say which phones you tried”; that suggestion disappeared and the count fell from two to one. I did not have to retry. [Dictated detail]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/suggestion/dictated.png) · [Dismissed suggestion]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/suggestion/dismissed.png)
+
+5. **Pick a ready-made purpose — done, 2 runs.** I opened the small arrow beside Purpose, saw the choices, and selected “Prompt for an AI agent” in a fresh run. I had to discover that the arrow opened the presets; the selection then appeared in the field. [Choices]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/suggestion/purposes.png) · [Selected purpose]( /home/frank/.cache/dogspeak-review/r4/r2-cleanup/shots/preset/selected.png)
+
+The suggestions panel’s instruction to speak missing details and then dismiss them was clear, and the count gave useful confirmation. The version list also preserved the purpose used for the new cleanup, which helped identify it. The completion message made the cleanup’s outcome clear.
+
+I found **nothing actually broken** that I can establish from these runs, and I saw no cut-off or overlapping text. The stand-in model’s generic suggestions and limited cleanup behavior are part of this copy’s stated setup.
+
+The one change I would make is to add a visible comparison between the current version and the preceding one, so a person can see what Clean up changed without switching back and forth from memory.

@@ -1,0 +1,483 @@
+diff --git a/docs/DESIGN.md b/docs/DESIGN.md
+index d8d3267..aa2b71b 100644
+--- a/docs/DESIGN.md
++++ b/docs/DESIGN.md
+@@ -143,3 +143,22 @@ After round 2 of the design review (2026-11-27):
+   replaces it. The Model hint no longer names a provider's model.
+ - The setup banner can be dismissed with ✕. Banner and notice are centred
+   like the strip and dock, at most as wide.
++
++After round 3 of the design review (2026-11-27):
++
++- **One rule for the keyboard**: when the control that has it greys out or
++  hides, the keyboard goes to the draft (or to the Suggestions button when the
++  panel has replaced the draft), never to the next control in line.
++- Escape in the shortcut field leaves Settings, as everywhere else; it is never
++  captured as the shortcut. Test no longer greys out while testing.
++- Alt+Up and Alt+Down move lines only in the draft; elsewhere they open lists.
++- Revert and the versions button are always in the dock, greyed until a
++  Clean up, so nothing moves when the first version appears.
++- Suggestions are plain rows with a hairline between them; only ✕ acts (Frank).
++  The purpose box and its menu stay as they are (Frank).
++- "Clean up done" appears only when a Clean up made a version; a cancelled one
++  says nothing. Notices clear when the next take or Clean up starts.
++- Starting a take with the panel in place of the draft brings the draft back.
++- The ☰ menu opens leftwards, into the window.
++- Words: "ON THIS PC" while transcribing; "the speech model", not "Bark";
++  "This draft is kept in Drafts", shown for 10 s.
+diff --git a/dogspeak_app/qt_app.py b/dogspeak_app/qt_app.py
+index c207d02..3ac7f96 100644
+--- a/dogspeak_app/qt_app.py
++++ b/dogspeak_app/qt_app.py
+@@ -32,7 +32,7 @@ from . import hotkeys, paths
+ from . import qt_design as d
+ from .controller import Controller, background
+ from .qt_cleanup import PANEL_HINT, PANEL_HINT_SWAPPED, CleanupView, SettingsDialog
+-from .qt_controls import ChevronCombo, ElidedLabel
++from .qt_controls import ChevronCombo, ElidedLabel, RightAlignedMenu
+ from .qt_editor import DraftEditor, to_qt
+ from .qt_overlay import Pill
+ from .ui_values import (
+@@ -267,6 +267,7 @@ class ScratchpadWindow(QMainWindow):
+         c.focused = lambda: self.isVisible() and self.isActiveWindow()
+         c.on_transcript = self._copy_transcript
+         QApplication.instance().installEventFilter(self)
++        QApplication.instance().focusChanged.connect(self._focus_fell)
+ 
+         self.pill = Pill()
+         self._pill_shown = self._pill_keys = None
+@@ -297,6 +298,24 @@ class ScratchpadWindow(QMainWindow):
+             c.dispatch(self._set_sources, sources)
+         c.spawn(discover)
+ 
++    def _focus_fell(self, old, new):
++        """One rule for the keyboard: when the control that has it greys out or hides,
++        Qt hands it to the next control in line, often the title, where the next key
++        would do damage. Send it to the draft instead (or, when the Suggestions panel
++        has replaced the draft, to the Suggestions button)."""
++        if old is None or self.closing:
++            return
++        try:
++            if old.window() is not self or (new is not None and new.window() is not self):
++                return
++            fell = not old.isEnabled() or old.isHidden() or not old.isVisibleTo(self)
++        except RuntimeError:  # the control itself was deleted
++            fell = True
++        if not fell or new is self.editor:
++            return
++        target = self.editor if not self.stage.isHidden() else self.cleanup_view.panel_button
++        QTimer.singleShot(0, target.setFocus)
++
+     # Building
+     @staticmethod
+     def _centred(card):
+@@ -346,6 +365,12 @@ class ScratchpadWindow(QMainWindow):
+             action.triggered.connect(lambda _=False, slot=slot: self.perform(slot))
+             self.addAction(action)
+             self.actions_by_name[name] = action
++        for name in ('move-line-up', 'move-line-down'):
++            # Alt+Up and Alt+Down belong to the draft; elsewhere they open lists.
++            action = self.actions_by_name[name]
++            self.removeAction(action)
++            action.setShortcutContext(Qt.WidgetShortcut)
++            self.editor.addAction(action)
+ 
+     def _tool(self, text, tooltip, action=None, slot=None, flat=False):
+         button = QToolButton()
+@@ -398,7 +423,7 @@ class ScratchpadWindow(QMainWindow):
+ 
+         row.addWidget(self.cleanup_view.panel_button)
+ 
+-        menu = QMenu(self)
++        menu = RightAlignedMenu(self)
+         for name in ('new-draft', 'open-draft'):
+             menu.addAction(self.actions_by_name[name])
+         menu.addSeparator()
+@@ -423,6 +448,7 @@ class ScratchpadWindow(QMainWindow):
+         self.menu_button.setCursor(Qt.PointingHandCursor)
+         self.menu_button.setPopupMode(QToolButton.InstantPopup)
+         self.menu_button.setMenu(menu)
++        menu.anchor = self.menu_button
+         row.addWidget(self.menu_button)
+         return header
+ 
+@@ -528,6 +554,9 @@ class ScratchpadWindow(QMainWindow):
+         self.copy_clear_button.clicked.connect(lambda: self.actions_by_name['copy-clear'].trigger())
+ 
+         self.copy_all_button = self._tool('Copy all', 'Copy the whole draft (Ctrl+Shift+C)', 'copy-all')
++        height = self.cleanup_view.clean_button.sizeHint().height()
++        for control in (self.record_button, self.copy_clear_button, self.copy_all_button):
++            control.setFixedHeight(height)
+ 
+         self.dock_vbox.addWidget(self.dock_row1_widget)
+         self.dock_vbox.addWidget(self.dock_row2_widget)
+@@ -563,6 +592,7 @@ class ScratchpadWindow(QMainWindow):
+         narrow_header = total_w < d.HEADER_COMPACT
+         narrow_dock = True  # one row never fits within the dock's maximum width
+         view.compact = stage_w < d.DOCK_COMPACT
++        view.purpose.setPlaceholderText('Purpose' if view.compact else 'Purpose (optional)')
+         state = (narrow_header, narrow_dock, show_panel, show_stage, panel_width, view.compact)
+         view.panel_button.setChecked(show_panel)  # a click toggles it even when nothing moves
+         if state == self._narrow:
+@@ -610,6 +640,7 @@ class ScratchpadWindow(QMainWindow):
+             self.cleanup_view.bar.show()
+         self.dock.updateGeometry()
+         self.dock.adjustSize()
++        self._set_tab_order()  # rebuilding the dock rows reorders Tab
+ 
+     @staticmethod
+     def panel_width(total_w):
+@@ -661,12 +692,17 @@ class ScratchpadWindow(QMainWindow):
+         self.notice_button.setCursor(Qt.PointingHandCursor)
+         self.notice_button.clicked.connect(self._notice_clicked)
+         row.addWidget(self.notice_button)
++        # One height, with or without its button.
++        self.notice_button.ensurePolished()
++        self.notice.setMinimumHeight(self.notice_button.sizeHint().height() + 2 * d.SPACE_XS
++                                     + 2 * d.SPACE_S)
+         self.notice.hide()
+         self._notice_action = None
+         self.notice_timer.timeout.connect(self.dismiss_notice)
+         return self.notice
+ 
+-    def show_notice(self, text, button=None, action=None):
++    def show_notice(self, text, button=None, action=None, seconds=FEEDBACK_SECONDS):
++        self.notice_timer.setInterval(seconds * 1000)
+         self.notice_text.setText(text)
+         self.notice_button.setVisible(button is not None)
+         if button:
+@@ -915,7 +951,7 @@ class ScratchpadWindow(QMainWindow):
+             meter_fraction = min(1.0, elapsed / MAX_RECORDING_SECONDS)
+             self._set_hero_tone(tone, lamp, tone)
+         elif c.state == 'transcribing':
+-            self._set_hero_tone('transcribing', 'LOCAL CPU', 'transcribing')
++            self._set_hero_tone('transcribing', 'ON THIS PC', 'transcribing')
+             timer_text = format_duration(elapsed_int)
+             hint = 'Esc drops'
+             meter_mode = 'transcribing'
+@@ -937,7 +973,7 @@ class ScratchpadWindow(QMainWindow):
+         elif c.state == 'loading':
+             self._set_hero_tone('loading', 'WARMING UP', 'loading')
+             timer_text = format_duration(elapsed_int)
+-            hint = 'You can type while Bark loads'
++            hint = 'You can type while the speech model loads'
+             meter_mode = 'loading'
+         elif c.state == 'error':
+             self._set_hero_tone('error', 'ERROR', 'error')
+@@ -954,7 +990,8 @@ class ScratchpadWindow(QMainWindow):
+         self.timer_label.setText(timer_text)
+         self.hero_hint.setText(hint)
+         self.hero_hint.setVisible(bool(hint) and self._stage_width >= d.NARROW_BREAKPOINT)
+-        ready = c.state == 'ready' and not recording and not cleanup.busy
++        ready = (c.state == 'ready' and not recording and not cleanup.busy
++                 and message.startswith('Ready'))  # not "No speech detected" and the like
+         if self.status_label.property('link') != ready:
+             self.status_label.setProperty('link', ready)
+             self.status_label.setCursor(Qt.PointingHandCursor if ready else Qt.ArrowCursor)
+@@ -983,6 +1020,8 @@ class ScratchpadWindow(QMainWindow):
+         self.controller.flush()
+         self.show_window()
+         self.drafts_dialog = DraftsDialog(self)
++        self.drafts_dialog.rejected.connect(
++            lambda: (QApplication.focusWidget() or self.open_button).setFocus())
+         self.drafts_dialog.open()
+         return self.drafts_dialog
+ 
+@@ -1088,8 +1127,8 @@ class ScratchpadWindow(QMainWindow):
+             if not empty.content and empty.title == UNTITLED:
+                 c.delete_draft(fresh)
+             self.editor.setFocus()
+-        self.show_notice('Copied. The note is kept in Drafts.', 'Undo',
+-                         lambda: self.perform(back))
++        self.show_notice('Copied. This draft is kept in Drafts.', 'Undo',
++                         lambda: self.perform(back), seconds=10)
+         self._update_clear_actions()
+         return True
+ 
+@@ -1129,7 +1168,7 @@ class ScratchpadWindow(QMainWindow):
+             self.tape_meter.setGeometry(d.SPACE_M, strip.height() - d.METER_HEIGHT - 3,
+                                         strip.width() - 2 * d.SPACE_M, d.METER_HEIGHT)
+         if (watched is self.status_label and event.type() == QEvent.Type.MouseButtonRelease
+-                and self.status_label.property('link')):
++                and event.button() == Qt.LeftButton and self.status_label.property('link')):
+             self.show_settings().shortcut.setFocus()
+             return True
+         if (event.type() == event.Type.KeyPress and isinstance(watched, QWidget)
+@@ -1146,6 +1185,9 @@ class ScratchpadWindow(QMainWindow):
+     def toggle_recording(self):
+         c = self.controller
+         if c.toggle_recording():
++            if c.recording and self.panel_swapped:
++                self.panel_swapped = False  # you are speaking into the draft: show it
++                self._apply_responsive_layout()
+             return True
+         # A refused global shortcut must say why; the editor may be hidden.
+         if not self.isActiveWindow():
+@@ -1192,6 +1234,8 @@ class ScratchpadWindow(QMainWindow):
+             return
+         busy = bool(c.recording or (c.state == 'transcribing' and (c.pending or c.recording_job)))
+         if busy:
++            if not self._job_seen and self._notice_action is None:
++                self.dismiss_notice()  # an old "cancelled" must not sit under ON AIR
+             self._job_seen = True
+         elif self._job_seen:
+             self._job_seen = False
+diff --git a/dogspeak_app/qt_cleanup.py b/dogspeak_app/qt_cleanup.py
+index 5b9a362..5ca25fb 100644
+--- a/dogspeak_app/qt_cleanup.py
++++ b/dogspeak_app/qt_cleanup.py
+@@ -146,6 +146,7 @@ class CleanupView:
+         outer.setSpacing(0)
+         scroll = QScrollArea()
+         scroll.setWidgetResizable(True)
++        scroll.setFocusPolicy(Qt.NoFocus)
+         scroll.setFrameShape(QFrame.NoFrame)
+         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+         outer.addWidget(scroll)
+@@ -197,9 +198,21 @@ class CleanupView:
+     def can_press(self):
+         """Clean up needs text, except before setup: then pressing it explains the setup."""
+         config = self.cleanup.config()
+-        set_up = bool(config['base_url'] and config['model'])
++        set_up = bool(config['base_url'] and config['model']) and self._has_key(config['base_url'])
+         return self.cleanup.can_start() and (bool(self.window.editor.text()) or not set_up)
+ 
++    def _has_key(self, url):
++        """Whether the provider's key is saved. Read once per address, not per keystroke;
++        Settings forgets the answer when it closes."""
++        if getattr(self, 'key_checked_for', None) != url:
++            try:
++                self.key_saved = (bool(self.cleanup.credentials.get(url))
++                                  or not self.cleanup.needs_key(url))
++            except Exception:
++                self.key_saved = False
++            self.key_checked_for = url
++        return self.key_saved
++
+     # Purpose
+     def _purpose_changed(self, text):
+         if not self.updating:
+@@ -293,16 +306,22 @@ class CleanupView:
+         has_versions = bool(versions)
+         self.version_menu.setText(
+             f'Version {current + 1} of {len(versions)}' if has_versions else 'No versions yet')
+-        self.revert_button.setVisible(has_versions and not self.compact)
+-        self.version_menu.setVisible(has_versions)
++        # Always there (greyed until a Clean up), so nothing in the row moves.
++        self.revert_button.setVisible(not self.compact)
++        self.version_menu.setVisible(True)
+         self.revert_button.setEnabled(bool(current) and not busy_here)
+         self.version_menu.setEnabled(has_versions and not busy_here)
+         window.set_locked(busy_here)
+         version_id, suggestions = cleanup.suggestions()
+-        finished = getattr(self, 'was_busy', False) and not cleanup.busy and not cleanup.problem
+-        self.was_busy = bool(cleanup.busy)
+-        if finished and suggestions:
+-            window.show_notice('Clean up done. Its suggestions replace the earlier ones.')
++        count = len(versions)
++        finished = (getattr(self, 'was_busy', False) and not cleanup.busy and not cleanup.problem
++                    and count > getattr(self, 'version_count', count))
++        if cleanup.busy and not getattr(self, 'was_busy', False) and window._notice_action is None:
++            window.dismiss_notice()
++        self.was_busy, self.version_count = bool(cleanup.busy), count
++        if finished:
++            window.show_notice('Clean up done. Its suggestions replace the earlier ones.'
++                               if suggestions else 'Clean up done.')
+         while self.suggestion_list.count():
+             item = self.suggestion_list.takeAt(0)
+             if item.widget():
+@@ -404,6 +423,10 @@ class SettingsDialog(QDialog):
+         shortcut = QFormLayout(shortcut_group)
+         current = cleanup.store.get_setting('hotkey', hotkeys.DEFAULT) or hotkeys.DEFAULT
+         self.shortcut = QKeySequenceEdit(QKeySequence(current))
++        self.shortcut_before = self.shortcut.keySequence()
++        self.shortcut.installEventFilter(self)
++        for child in self.shortcut.findChildren(QLineEdit):
++            child.installEventFilter(self)
+         self.shortcut.setMaximumSequenceLength(1)
+         self.shortcut.setClearButtonEnabled(True)
+         reset = QPushButton('Default')
+@@ -475,6 +498,18 @@ class SettingsDialog(QDialog):
+             self.model_suggested = True  # typing replaces it (see eventFilter)
+ 
+     def eventFilter(self, watched, event):
++        field = getattr(self, 'shortcut', None)
++        on_shortcut = field is not None and (watched is field or watched.parent() is field)
++        if on_shortcut and event.type() == QEvent.Type.FocusIn:
++            self.shortcut_before = self.shortcut.keySequence()
++        if (on_shortcut and event.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride)
++                and event.key() == Qt.Key_Escape and not event.modifiers()):
++            # Escape leaves, as everywhere else; it is never captured as the shortcut.
++            if event.type() == QEvent.Type.KeyPress:
++                self.shortcut.setKeySequence(self.shortcut_before)
++                self.close()
++            event.accept()
++            return True
+         if (watched is self.model and event.type() == QEvent.Type.FocusIn
+                 and getattr(self, 'model_suggested', False)):
+             QTimer.singleShot(0, self.model.selectAll)
+@@ -510,7 +545,8 @@ class SettingsDialog(QDialog):
+         except Exception as exc:
+             self._done(f'Could not save the key: {exc}', False)
+             return
+-        self.test_button.setEnabled(False)
++        if self.test_button.text() != 'Test':
++            return  # already testing; the button stays enabled so it keeps the keyboard
+         self.test_button.setText('Testing…')
+         url, key, name = self.address.text().strip(), self.key.text().strip(), self.model.text()
+ 
+@@ -526,7 +562,6 @@ class SettingsDialog(QDialog):
+         self.cleanup.spawn(work)
+ 
+     def _done(self, message, ok):
+-        self.test_button.setEnabled(True)
+         self.test_button.setText('Test')
+         self.test_result.setText(message)
+         pal = d.palette(d.is_dark(self))
+@@ -546,4 +581,5 @@ class SettingsDialog(QDialog):
+             self.shortcut_note.setStyleSheet(f"color: {pal['danger']};")
+             self.shortcut.setFocus()
+             return  # stay open so the person can pick another shortcut
++        self.main.cleanup_view.key_checked_for = None  # the key may have changed
+         super().done(result)
+diff --git a/dogspeak_app/qt_controls.py b/dogspeak_app/qt_controls.py
+index 072bf8f..7453f0d 100644
+--- a/dogspeak_app/qt_controls.py
++++ b/dogspeak_app/qt_controls.py
+@@ -6,7 +6,7 @@ the arrows here are painted by hand, centred, in the text colour.
+ from PySide6.QtCore import QPointF, QRectF, Qt
+ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+ from PySide6.QtWidgets import (
+-    QComboBox, QLabel, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton)
++    QComboBox, QLabel, QMenu, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton)
+ 
+ from . import paths
+ from . import qt_design as d
+@@ -124,6 +124,17 @@ class ElidedLabel(QLabel):
+             self.setText(shown)
+ 
+ 
++class RightAlignedMenu(QMenu):
++    """A menu whose right edge lines up with its button's, so it opens into the window."""
++    anchor = None
++
++    def showEvent(self, event):
++        super().showEvent(event)
++        if self.anchor is not None:
++            right = self.anchor.mapToGlobal(self.anchor.rect().bottomRight())
++            self.move(right.x() - self.width() + 1, self.y())
++
++
+ def logo_pixmap(size):
+     path = paths.ROOT / 'data' / 'icons' / 'hicolor' / '256x256' / 'apps' / f'{APP_ID}.png'
+     if not path.exists():
+diff --git a/dogspeak_app/qt_design.py b/dogspeak_app/qt_design.py
+index ef4c5f9..3538317 100644
+--- a/dogspeak_app/qt_design.py
++++ b/dogspeak_app/qt_design.py
+@@ -332,10 +332,14 @@ def stylesheet(dark=False):
+         background: {'#3A3833' if not dark else '#D6D3CA'};
+         border-color: {'#3A3833' if not dark else '#D6D3CA'};
+     }}
+-    QPushButton#cleanBtn:focus, QToolButton#suggestionsToggle:checked:focus {{
++    QPushButton#cleanBtn:focus {{
+         border: 2px solid {p['ink']};
+         padding: 3px 9px;
+     }}
++    QToolButton#suggestionsToggle:checked:focus {{
++        border: 2px solid {p['ext']};
++        padding: 3px 9px;
++    }}
+     QPushButton#copyClearBtn:focus {{
+         border: 2px solid {p['ext']};
+         padding: 3px 9px;
+@@ -394,7 +398,7 @@ def stylesheet(dark=False):
+     }}
+     QFrame#suggestion {{
+         border: none;
+-        border-left: 3px solid {p['ext']};
++        border-bottom: 1px solid {p['border']};
+         background: transparent;
+     }}
+ 
+diff --git a/tests/test_qt.py b/tests/test_qt.py
+index ee5c934..dc84fff 100644
+--- a/tests/test_qt.py
++++ b/tests/test_qt.py
+@@ -318,7 +318,7 @@ class QtWindowTests(unittest.TestCase):
+         self.assertNotEqual(c.draft.id, kept)
+         self.assertEqual(w.editor.text(), '')
+         self.assertEqual(w.title_entry.text(), '', 'a fresh, untitled draft')
+-        self.assertEqual(w.notice_text.text(), 'Copied. The note is kept in Drafts.')
++        self.assertEqual(w.notice_text.text(), 'Copied. This draft is kept in Drafts.')
+         self.assertFalse(w.actions_by_name['copy-clear'].isEnabled(), 'nothing left to clear')
+         note = self.store.get_draft(kept)
+         self.assertEqual((note.title, note.content), ('Login bug', 'line one\nline two'))
+@@ -425,6 +425,10 @@ class QtWindowTests(unittest.TestCase):
+                         'before setup, pressing Clean up explains the setup')
+         self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
+         w._update_clear_actions()
++        self.assertTrue(w.cleanup_view.clean_button.isEnabled(), 'no key yet: still explains')
++        self.keyring.set('https://api.anthropic.com', 'sk-test')
++        w.cleanup_view.key_checked_for = None
++        w._update_clear_actions()
+         self.assertFalse(w.cleanup_view.clean_button.isEnabled())
+         w.editor.setPlainText('Some words')
+         self.assertTrue(w.copy_all_button.isEnabled())
+@@ -491,6 +495,56 @@ class QtWindowTests(unittest.TestCase):
+                 with self.subTest(width=width):
+                     self.assertEqual(view.panel_button.isChecked(), not view.panel.isHidden())
+ 
++    def test_a_button_that_greys_out_hands_the_keyboard_to_the_draft(self):
++        """The one rule (design review round 3): never to the next box, such as Purpose."""
++        w = self.window
++        w.show()
++        w.activateWindow()
++        self.ready()
++        w.record_button.setFocus()
++        QApplication.processEvents()
++        w.record_button.setEnabled(False)
++        for _ in range(3):
++            QApplication.processEvents()
++        self.assertIs(w.focusWidget(), w.editor)
++        w.record_button.setEnabled(True)
++
++    def test_escape_in_the_shortcut_field_leaves_settings_and_keeps_the_shortcut(self):
++        dialog = self.window.show_settings()
++        dialog.shortcut.setFocus()
++        QApplication.processEvents()
++        QApplication.sendEvent(dialog.shortcut, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
++        QApplication.processEvents()
++        self.assertEqual(dialog.shortcut.keySequence().toString(), 'Ctrl+Alt+R')
++        self.assertFalse(dialog.isVisible())
++        self.assertEqual(self.hotkeys.shortcut, 'Ctrl+Alt+R')
++
++    def test_a_cancelled_clean_up_does_not_say_done(self):
++        view = self.window.cleanup_view
++        self.cleanup.save_config('Claude (Anthropic)', 'https://api.anthropic.com', 'claude-x')
++        self.keyring.set('https://api.anthropic.com', 'sk-test')
++        self.window.editor.setPlainText('um some words')
++        self.window._changed()
++        self.cleanup.spawn = lambda fn: None  # the request never returns
++        self.assertTrue(self.cleanup.start())
++        self.cleanup.cancel()
++        self.assertNotIn('Clean up done', self.window.notice_text.text() if not
++                         self.window.notice.isHidden() else '')
++        self.assertTrue(view.version_menu.isVisibleTo(self.window) or view.compact)
++
++    def test_the_status_links_to_settings_only_when_it_says_ready(self):
++        self.ready()
++        self.assertTrue(self.window.status_label.property('link'))
++        self.controller.message = 'No speech detected'
++        self.window.render_status()
++        self.assertFalse(self.window.status_label.property('link'))
++
++    def test_alt_down_moves_lines_only_in_the_draft(self):
++        action = self.window.actions_by_name['move-line-down']
++        self.assertEqual(action.shortcutContext(), Qt.WidgetShortcut)
++        self.assertIn(action, self.window.editor.actions())
++        self.assertNotIn(action, self.window.actions())
++
+     def test_undo_and_redo_are_in_the_main_menu(self):
+         names = [a.text() for a in self.window.menu_button.menu().actions()]
+         self.assertIn('Undo', names)

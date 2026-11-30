@@ -35,8 +35,15 @@ TEXT_LAMP = 8
 # Sizes, in pixels.
 CONTROL_HEIGHT = 30
 ICON = 16
-LOGO_HEADER = 24
-LOGO_HERO = 26
+CHEVRON = 9               # width of the drawn chevron on menus and lists
+CHEVRON_ROOM = 28         # right padding that keeps text clear of it
+RECORD_WIDTH = 96
+DOCK_COMPACT = 560        # below this stage width Revert lives in the versions menu
+
+HEADER_COMPACT = 600      # below this window width New and Drafts move into ☰ only
+PANEL_NARROW = 240        # the Suggestions panel at half a laptop screen
+WATERMARK = 132           # the faint dog in an empty draft
+WATERMARK_OPACITY = 0.09
 RADIUS_SMALL = RADIUS_CONTROL
 EDITOR_MARGIN = 22        # vertical breathing room around draft text
 EDITOR_LINE_SPACING = 120 # percent
@@ -105,11 +112,6 @@ def stylesheet(dark=False):
     QLabel#caption, QLabel[muted="true"] {{
         color: {p['muted']};
     }}
-    QLabel#wordmark {{
-        color: {p['ink']};
-        font-weight: 700;
-        font-size: {TEXT_TITLE}pt;
-    }}
 
     /* Slim Field Recorder header */
     QFrame#headerBar {{
@@ -152,8 +154,8 @@ def stylesheet(dark=False):
         border-color: {p['warn']};
     }}
     QFrame#heroStrip[tone="transcribing"] {{
-        background: {p['local_soft']};
-        border-color: {p['local']};
+        background: {p['warn_soft']};
+        border-color: {p['warn']};
     }}
     QFrame#heroStrip[tone="llm"] {{
         background: {p['ext_soft']};
@@ -190,9 +192,9 @@ def stylesheet(dark=False):
         border-color: {p['warn']};
     }}
     QLabel#stateLamp[lamp="transcribing"] {{
-        background: {p['local']};
-        color: {p['accent_ink']};
-        border-color: {p['local']};
+        background: {p['warn']};
+        color: {p['warn_ink']};
+        border-color: {p['warn']};
     }}
     QLabel#stateLamp[lamp="llm"] {{
         background: {p['ext']};
@@ -208,6 +210,9 @@ def stylesheet(dark=False):
     QLabel#heroStatus {{
         color: {p['ink']};
         font-weight: 600;
+    }}
+    QLabel#heroStatus[link="true"]:hover {{
+        text-decoration: underline;
     }}
     QLabel#heroStatus[error="true"] {{
         color: {p['danger']};
@@ -263,12 +268,15 @@ def stylesheet(dark=False):
         background: {p['canvas']};
         border-color: {p['ink']};
     }}
+    QPushButton:focus, QToolButton:focus {{
+        border-color: {p['ext']};
+    }}
     QPushButton:pressed, QToolButton:pressed {{
         background: {p['surface']};
     }}
     QPushButton:disabled, QToolButton:disabled {{
         color: {p['muted']};
-        background: {p['surface']};
+        background: transparent;
         border-color: {p['border']};
     }}
     QToolButton#flatBtn {{
@@ -284,7 +292,13 @@ def stylesheet(dark=False):
         padding: 4px 8px;
     }}
     QToolButton#menu::menu-indicator {{ image: none; width: 0; }}
-    QToolButton#versions {{ padding-right: {SPACE_L}px; }}
+    QToolButton[chevron="true"]::menu-indicator {{ image: none; width: 0; }}
+    QToolButton[chevron="true"] {{ padding-right: {CHEVRON_ROOM}px; }}
+    QToolButton#purposeMenu {{ padding: 4px 0; min-width: {CHEVRON_ROOM}px; }}
+    QToolButton#suggestionsToggle:checked {{
+        background: {p['ext_soft']};
+        border-color: {p['ext']};
+    }}
 
     QPushButton#recordBtn[recording="true"] {{
         background: {p['accent']};
@@ -315,8 +329,23 @@ def stylesheet(dark=False):
         border-color: {p['ink']};
     }}
     QPushButton#copyClearBtn:hover {{
-        background: {p['muted']};
-        border-color: {p['muted']};
+        background: {'#3A3833' if not dark else '#D6D3CA'};
+        border-color: {'#3A3833' if not dark else '#D6D3CA'};
+    }}
+    QPushButton#cleanBtn:focus {{
+        border: 2px solid {p['ink']};
+        padding: 3px 9px;
+    }}
+    QToolButton#suggestionsToggle:checked:focus {{
+        border: 2px solid {p['ext']};
+        padding: 3px 9px;
+    }}
+    QPushButton#copyClearBtn:focus {{
+        border: 2px solid {p['ext']};
+        padding: 3px 9px;
+    }}
+    QToolButton#flatBtn:focus {{
+        border-color: {p['ext']};
     }}
     QPushButton#copyClearBtn:disabled {{
         background: {p['surface']};
@@ -339,6 +368,25 @@ def stylesheet(dark=False):
         color: {p['muted']};
         background: {p['surface']};
     }}
+    QComboBox[chevron="true"] {{ padding-right: {CHEVRON_ROOM}px; }}
+    QComboBox[leadingIcon="true"] {{ padding-left: {CHEVRON_ROOM}px; }}
+    QComboBox[chevron="true"]::drop-down {{
+        border: none;
+        width: {CHEVRON_ROOM}px;
+    }}
+    QComboBox[chevron="true"]::down-arrow {{ image: none; width: 0; height: 0; }}
+    QToolTip {{
+        background: {p['ink']};
+        color: {p['canvas']};
+        border: none;
+        padding: 4px 7px;
+        border-radius: {RADIUS_CONTROL}px;
+    }}
+    QComboBox QAbstractItemView::item {{
+        padding: 5px 10px;
+        min-height: 18px;
+        border-radius: {RADIUS_CONTROL}px;
+    }}
     QComboBox QAbstractItemView {{
         background: {p['elevated']};
         color: {p['ink']};
@@ -360,19 +408,28 @@ def stylesheet(dark=False):
         border-radius: {RADIUS_CARD}px;
         background: {p['elevated']};
     }}
+    QFrame#suggestion {{
+        border: none;
+        border-bottom: 1px solid {p['border']};
+        background: transparent;
+    }}
 
     /* Banner & Notice */
+    QFrame#banner, QFrame#notice {{
+        margin: {SPACE_S}px {SPACE_M}px 0 {SPACE_M}px;
+        border-radius: {RADIUS_STRIP}px;
+    }}
     QFrame#banner {{
         background: {p['warn_soft']};
-        border-bottom: 1px solid {p['warn']};
+        border: 1px solid {p['warn']};
     }}
     QFrame#banner[error="true"] {{
         background: {p['danger_soft']};
-        border-bottom: 1px solid {p['danger']};
+        border: 1px solid {p['danger']};
     }}
     QFrame#notice {{
         background: {p['local_soft']};
-        border-top: 1px solid {p['local']};
+        border: 1px solid {p['local']};
     }}
 
     /* Menus, Lists & Settings */
@@ -388,6 +445,9 @@ def stylesheet(dark=False):
     }}
     QMenu::item:selected {{
         background: {p['surface']};
+    }}
+    QMenu::item:disabled {{
+        color: {p['muted']};
     }}
     QMenu::separator {{
         height: 1px;
@@ -418,5 +478,28 @@ def stylesheet(dark=False):
     }}
     QListWidget::item:selected {{
         background: {p['surface']};
+    }}
+    QDialog#draftsPopup {{
+        background: {p['elevated']};
+        border: 1px solid {p['border']};
+    }}
+    QListWidget#draftsList {{
+        border: none;
+        border-radius: 0;
+    }}
+    QLabel[error="true"] {{
+        color: {p['danger']};
+    }}
+    QToolButton#dangerBtn {{
+        background: {p['danger']};
+        color: {p['accent_ink']};
+        border-color: {p['danger']};
+    }}
+    QToolButton#dangerBtn:hover {{
+        background: {p['danger']};
+        border-color: {p['ink']};
+    }}
+    QToolButton#dangerBtn:focus {{
+        border: 2px solid {p['ext']};
     }}
     """
