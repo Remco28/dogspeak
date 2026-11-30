@@ -203,3 +203,14 @@ After the review, Frank's calls (2026-11-28):
   leave it, and at start-up; New on a blank draft keeps it.
 - **☰ → Delete this draft…** deletes the open draft after a warning box; the
   Drafts list keeps its per-row Delete.
+
+Microphones (2026-11-30):
+
+- The microphone list follows plugging and unplugging, on both windows. Windows
+  announces device changes to the window (WM_DEVICECHANGE); PortAudio then
+  rescans, but never while a take is recording, since restarting it closes every
+  stream. Coming back to the window also re-lists, if 10 s have passed. On Linux,
+  `pw-dump --monitor` reports PipeWire changes.
+- An unplugged microphone stays chosen: the list shows System default and
+  recording falls back to it, and the microphone is picked again when it comes
+  back. Only a pick by the person is saved.

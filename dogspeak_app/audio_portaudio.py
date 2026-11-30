@@ -29,9 +29,32 @@ def _hostapi(sd):
     return index, sd.query_hostapis(index)
 
 
-def list_sources(sd=None):
+# PortAudio reads the device list once, when it starts, so a microphone plugged in later
+# is missing until it restarts. Restarting closes every open stream, so it never happens
+# while a recorder holds one: recorders register here, under the same lock.
+_LOCK = threading.RLock()
+_RECORDING = set()
+
+
+def rescan(sd=None):
+    """Make PortAudio read the device list again. Returns False if a recording is open."""
+    sd = sd or _sounddevice()
+    terminate = getattr(sd, "_terminate", None)
+    initialize = getattr(sd, "_initialize", None)
+    with _LOCK:
+        if _RECORDING or terminate is None or initialize is None:
+            return False
+        terminate()
+        initialize()
+        return True
+
+
+def list_sources(sd=None, fresh=False):
+    """Input devices; fresh=True rescans first (skipped while recording)."""
     sd = sd or _sounddevice()
     try:
+        if fresh:
+            rescan(sd)
         _index, api = _hostapi(sd)
         sources, seen = [], set()
         for device in api["devices"]:
@@ -102,15 +125,19 @@ class Recorder:
         def callback(indata, _frames, _time, _status):
             chunks.put(indata.copy())
 
+        with _LOCK:  # no rescan from here until the stream is closed
+            _RECORDING.add(self)
         try:
             stream, rate, channels = self._open(sd, self._device(sd, target), callback)
         except Exception as error:
+            _RECORDING.discard(self)
             raise RuntimeError(f"Cannot open the microphone: {error}") from error
         try:
             output = self._sf.SoundFile(str(path), "x", samplerate=rate, channels=channels,
                                         format="WAV", subtype="FLOAT")
         except Exception:
             stream.close()
+            _RECORDING.discard(self)
             raise
         self._path, self._chunks, self._stream = path, chunks, stream
         self._writer = threading.Thread(target=self._write, args=(output, chunks),
@@ -142,7 +169,10 @@ class Recorder:
             try:
                 stream.stop()
             finally:
-                stream.close()
+                try:
+                    stream.close()
+                finally:
+                    _RECORDING.discard(self)
         writer, self._writer = self._writer, None
         if writer is not None:
             self._chunks.put(None)

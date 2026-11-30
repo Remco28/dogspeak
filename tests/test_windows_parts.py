@@ -96,6 +96,46 @@ class PortAudioRecorderTests(unittest.TestCase):
         self.assertEqual([s["name"] for s in audio_portaudio.list_sources(FakeSoundDevice(wasapi=False))],
                          ["Microphone (HyperX"])
 
+    def test_a_fresh_listing_rescans_so_a_new_microphone_shows(self):
+        sd = FakeSoundDevice()
+        sd.rescans = 0
+
+        def initialize():  # PortAudio comes back with the microphone just plugged in
+            sd.rescans += 1
+            sd.devices.append({"name": "Microphone (USB)", "max_input_channels": 1,
+                               "default_samplerate": 48000})
+            sd.apis[1]["devices"].append(len(sd.devices) - 1)
+        sd._terminate, sd._initialize = (lambda: None), initialize
+        self.assertNotIn("Microphone (USB)", [s["name"] for s in audio_portaudio.list_sources(sd)])
+        names = [s["name"] for s in audio_portaudio.list_sources(sd, fresh=True)]
+        self.assertIn("Microphone (USB)", names)
+        self.assertEqual(sd.rescans, 1)
+
+    def test_no_rescan_while_recording(self):
+        # Restarting PortAudio closes every stream, so it must wait for the take to end.
+        sd = FakeSoundDevice()
+        rescans = []
+        sd._terminate, sd._initialize = (lambda: rescans.append(True)), (lambda: None)
+        recorder = self.record(sd)
+        self.assertFalse(audio_portaudio.rescan(sd))
+        audio_portaudio.list_sources(sd, fresh=True)
+        self.assertEqual(rescans, [])
+        recorder.stop()
+        self.assertTrue(audio_portaudio.rescan(sd))
+        self.assertEqual(rescans, [True])
+
+    def test_a_failed_start_does_not_block_rescans(self):
+        sd = FakeSoundDevice()
+        sd._terminate = sd._initialize = lambda: None
+
+        def refuse(**_kwargs):
+            raise RuntimeError("device busy")
+        sd.InputStream = refuse
+        recorder = audio_portaudio.Recorder(sd=sd, soundfile=soundfile)
+        with self.assertRaises(RuntimeError):
+            recorder.start(self.path)
+        self.assertTrue(audio_portaudio.rescan(sd))
+
     def test_records_16k_mono_wav_from_the_chosen_microphone(self):
         sd = FakeSoundDevice()
         path = self.record(sd, target="Microphone (HyperX SoloCast 2)").stop()

@@ -515,6 +515,70 @@ class QtWindowTests(unittest.TestCase):
         self.assertFalse(self.window.notice.isHidden())
         self.assertEqual(self.window.notice_text.text(), 'Recording cancelled.')
 
+    def test_an_unplugged_microphone_stays_chosen_and_comes_back(self):
+        w, c = self.window, self.controller
+        mic = {'name': 'mic-1', 'description': 'USB microphone'}
+        other = {'name': 'mic-2', 'description': 'Headset'}
+        w.microphone.activated.emit(1)  # the person picks it
+        self.assertEqual(self.store.get_setting('microphone'), 'mic-1')
+        w._set_sources([other])  # unplugged
+        self.assertEqual(w.microphone.currentIndex(), 0)
+        self.assertEqual(c.source, 'mic-1', 'still the choice; recording uses the default')
+        self.assertEqual(self.store.get_setting('microphone'), 'mic-1')
+        self.assertIn('unplugged', w.microphone.toolTip())
+        w._set_sources([other, mic])  # plugged back in
+        self.assertEqual(w.microphone.currentText(), 'USB microphone')
+        self.assertEqual(w.microphone.toolTip(), 'Microphone: USB microphone')
+
+    def test_a_device_change_lists_the_microphones_again(self):
+        from PySide6.QtTest import QTest
+        w = self.window
+        listed = [[{'name': 'mic-1', 'description': 'USB microphone'}]]
+        w._sources_provider = lambda: listed[0]
+        listed[0] = listed[0] + [{'name': 'mic-2', 'description': 'Headset'}]
+        w.device_timer.setInterval(1)
+        w.device_timer.start()  # what a device-change message does
+        QTest.qWait(30)
+        self.assertEqual(w.sources, [None, 'mic-1', 'mic-2'])
+        self.assertEqual(w.microphone.itemText(2), 'Headset')
+
+    def test_a_failed_listing_keeps_the_list(self):
+        w = self.window
+        w._sources_provider = lambda: 1 / 0
+        w.refresh_sources()
+        self.assertEqual(w.sources, [None, 'mic-1'])
+
+    def test_the_watcher_starts_a_listing_and_stops_with_the_window(self):
+        calls, stopped = [], []
+
+        def watcher(on_change):
+            calls.append(on_change)
+            return lambda: stopped.append(True)
+        w = self.qt_app.ScratchpadWindow(
+            self.controller, lambda: [], self.cleanup,
+            hotkeys_factory=lambda _w: self.hotkeys, tray=False, sources_watcher=watcher)
+        calls[0]()
+        self.assertTrue(w.device_timer.isActive())
+        w.shutdown()
+        self.assertEqual(stopped, [True])
+        w.deleteLater()
+        w.pill.deleteLater()
+
+    def test_windows_device_messages_are_recognised(self):
+        from ctypes import addressof, wintypes
+        from dogspeak_app.qt_app import _is_device_change
+        msg = wintypes.MSG()
+        msg.message, msg.wParam = 0x0219, 0x0007  # WM_DEVICECHANGE, DBT_DEVNODES_CHANGED
+        self.assertTrue(_is_device_change(addressof(msg)))
+        msg.wParam = 0x0018  # DBT_CONFIGCHANGED: not about devices coming or going
+        self.assertFalse(_is_device_change(addressof(msg)))
+        msg.message = 0x0200  # a mouse move
+        self.assertFalse(_is_device_change(addressof(msg)))
+        from PySide6.QtCore import QByteArray
+        from dogspeak_app.qt_app import _is_windows_message
+        self.assertTrue(_is_windows_message(QByteArray(b'windows_generic_MSG')))
+        self.assertFalse(_is_windows_message(QByteArray(b'xcb_generic_event_t')))
+
     def test_the_microphone_tooltip_names_the_chosen_microphone(self):
         self.window.microphone.setCurrentIndex(1)
         self.assertEqual(self.window.microphone.toolTip(), 'Microphone: USB microphone')

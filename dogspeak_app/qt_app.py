@@ -145,6 +145,26 @@ class Dispatcher(QObject):
         self.call.emit((fn, args))
 
 
+WM_DEVICECHANGE = 0x0219
+DEVICE_EVENTS = {0x0007, 0x8000, 0x8004}  # DBT_DEVNODES_CHANGED, DEVICEARRIVAL, REMOVECOMPLETE
+
+
+def _is_windows_message(event_type):
+    """nativeEvent's type comes as a QByteArray; compare its bytes."""
+    data = event_type.data() if hasattr(event_type, 'data') else event_type
+    return bytes(data) == b'windows_generic_MSG'
+
+
+def _is_device_change(message):
+    """True if a Windows message (a pointer to MSG) says devices were added or removed."""
+    try:
+        from ctypes import wintypes
+        msg = wintypes.MSG.from_address(int(message))
+        return msg.message == WM_DEVICECHANGE and msg.wParam in DEVICE_EVENTS
+    except Exception:
+        return False
+
+
 ASK_DELETE = 'Delete this draft for good?'
 
 
@@ -314,7 +334,8 @@ class DraftsDialog(QDialog):
 
 
 class ScratchpadWindow(QMainWindow):
-    def __init__(self, controller, sources_provider, cleanup, hotkeys_factory=None, tray=True):
+    def __init__(self, controller, sources_provider, cleanup, hotkeys_factory=None, tray=True,
+                 sources_watcher=None):
         super().__init__()
         self.controller, self.cleanup = controller, cleanup
         self.setWindowTitle('Dogspeak')
@@ -406,13 +427,15 @@ class ScratchpadWindow(QMainWindow):
         self.tick_timer.timeout.connect(c.tick)
         self.tick_timer.start()
 
-        def discover():  # listing devices may block; never on the UI thread
-            try:
-                sources = sources_provider()
-            except Exception:
-                sources = []
-            c.dispatch(self._set_sources, sources)
-        c.spawn(discover)
+        # Microphones come and go: list them now, and again when they change.
+        self._sources_provider = sources_provider
+        self._listing = self._list_again = False
+        self._listed_at = None
+        self.device_timer = QTimer(self, singleShot=True, interval=1500)  # let a device settle
+        self.device_timer.timeout.connect(self.refresh_sources)
+        self._stop_watching = (sources_watcher(lambda: c.dispatch(self.device_timer.start))
+                               if sources_watcher else None)
+        self.refresh_sources()
 
     def _focus_fell(self, old, new):
         """One rule for the keyboard: when the control that has it greys out or hides,
@@ -542,7 +565,8 @@ class ScratchpadWindow(QMainWindow):
         self.microphone.setMinimumWidth(150)
         self.microphone.setMaximumWidth(260)
         self.microphone.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        self.microphone.currentIndexChanged.connect(self._microphone_changed)
+        self.microphone.activated.connect(self._microphone_changed)
+        self.microphone.currentIndexChanged.connect(lambda _i: self._show_microphone())
         row.addWidget(self.microphone)
 
         row.addWidget(self.cleanup_view.panel_button)
@@ -783,8 +807,19 @@ class ScratchpadWindow(QMainWindow):
         super().resizeEvent(event)
         self._apply_responsive_layout(self.width())
 
+    def nativeEvent(self, event_type, message):
+        """Windows tells every window when devices are added or removed."""
+        timer = getattr(self, 'device_timer', None)  # messages arrive while it is being built
+        if timer is not None and _is_windows_message(event_type) and _is_device_change(message):
+            timer.start()
+        return super().nativeEvent(event_type, message)
+
     def changeEvent(self, event):
         super().changeEvent(event)
+        if (event.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
+                and getattr(self, '_listed_at', None) is not None and self._stop_watching is None
+                and time.monotonic() - self._listed_at > 10):
+            self.refresh_sources()  # back from another app: catch a change Windows didn't announce
         if (event.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
                 and not self.controller.recording and self._pill_state not in ('transcribing',)):
             self._hide_overlay()  # a Saved pill from another app has done its job
@@ -914,25 +949,68 @@ class ScratchpadWindow(QMainWindow):
         QTimer.singleShot(int(wait * 1000) + 1, lambda: self.controller._event(event))
         return True
 
+    def refresh_sources(self):
+        """List the microphones again, off the UI thread (listing may block)."""
+        c = self.controller
+        if self.closing or c.closed:
+            return
+        if self._listing:  # one listing at a time; repeat once it is done
+            self._list_again = True
+            return
+        self._listing, self._list_again = True, False
+        self._listed_at = time.monotonic()
+        provider = self._sources_provider
+
+        def discover():
+            try:
+                sources = provider()
+            except Exception:
+                sources = None  # keep the list as it is
+            c.dispatch(self._sources_listed, sources)
+        c.spawn(discover)
+
+    def _sources_listed(self, sources):
+        self._listing = False
+        if sources is not None:
+            self._set_sources(sources)
+        if self._list_again:
+            self.refresh_sources()
+
     def _set_sources(self, sources):
+        """Show the microphones as they are now. The chosen one stays chosen while it is
+        unplugged (recording falls back to the system default) and is picked again when
+        it comes back; only the person's own pick is saved."""
         if self.closing:
             return False
-        self.sources = [None] + [source['name'] for source in sources]
+        names = [None] + [source['name'] for source in sources]
         labels = ['System default'] + [source['description'] for source in sources]
+        shown = [self.microphone.itemText(i) for i in range(self.microphone.count())]
         c = self.controller
-        self.updating_sources = True
-        self.microphone.clear()
-        self.microphone.addItems(labels)
-        self.microphone.setCurrentIndex(self.sources.index(c.source) if c.source in self.sources else 0)
-        self.updating_sources = False
-        self._microphone_changed(self.microphone.currentIndex())
+        wanted = names.index(c.source) if c.source in names else 0
+        if names != self.sources or labels != shown or self.microphone.currentIndex() != wanted:
+            self.updating_sources = True
+            if names != self.sources or labels != shown:
+                self.sources = names
+                self.microphone.clear()
+                self.microphone.addItems(labels)
+            self.microphone.setCurrentIndex(wanted)
+            self.updating_sources = False
+        self._show_microphone()
         return False
 
+    def _show_microphone(self):
+        text = self.microphone.currentText()
+        c = self.controller
+        if c.source and c.source not in self.sources:
+            text += ' (the chosen microphone is unplugged)'
+        self.microphone.setToolTip(f'Microphone: {text}')
+
     def _microphone_changed(self, index):
-        self.microphone.setToolTip(f'Microphone: {self.microphone.itemText(index)}')
+        """The person picked a microphone (activated fires even for the same one)."""
         if self.updating_sources or not 0 <= index < len(self.sources):
             return
         self.controller.source = self.sources[index]
+        self._show_microphone()
         self.perform(lambda: self.controller.store.set_setting(
             'microphone', self.controller.source or ''))
 
@@ -1552,6 +1630,10 @@ class ScratchpadWindow(QMainWindow):
         self.tick_timer.stop()
         self.pill_timer.stop()
         self.hotkeys.close()
+        self.device_timer.stop()
+        if self._stop_watching is not None:
+            self._stop_watching()
+            self._stop_watching = None
         self.pill.hide_state()
         if self.tray is not None:
             self.tray.hide()
@@ -1634,18 +1716,20 @@ class SingleInstance:
 
 
 def platform_parts():
-    """(recorder, list_sources, keyring, hotkeys_factory) for this system."""
+    """(recorder, list_sources, keyring, hotkeys_factory, sources_watcher) for this system."""
     if paths.WINDOWS:
         from .audio_portaudio import Recorder, list_sources
         from .credentials_keyring import Keyring
-        return Recorder(), list_sources, Keyring(), hotkeys.windows_hotkeys
-    from .audio import Recorder, list_sources
+        # Windows announces device changes to the window; each listing rescans.
+        return (Recorder(), lambda: list_sources(fresh=True), Keyring(),
+                hotkeys.windows_hotkeys, None)
+    from .audio import Recorder, list_sources, watch_sources
     try:
         from .credentials_keyring import Keyring
         keyring = Keyring()
     except ImportError:
         keyring = MemoryKeyring()
-    return Recorder(), list_sources, keyring, None
+    return Recorder(), list_sources, keyring, None, watch_sources
 
 
 class MemoryKeyring:
@@ -1736,14 +1820,15 @@ def main(argv=None):
     from .cleanup import Cleanup
     from .engine import EngineClient
     from .storage import Store
-    recorder, list_sources, keyring, hotkeys_factory = platform_parts()
+    recorder, list_sources, keyring, hotkeys_factory, watch_sources = platform_parts()
     data = paths.data_dir()
     data.mkdir(parents=True, mode=0o700, exist_ok=True)
     dispatcher = Dispatcher()
     controller = Controller(Store(data / 'dogspeak.sqlite3'), EngineClient, recorder, data,
                             dispatch=dispatcher, spawn=background, clock=time.monotonic)
     cleanup = Cleanup(controller, keyring)
-    window = ScratchpadWindow(controller, list_sources, cleanup, hotkeys_factory)
+    window = ScratchpadWindow(controller, list_sources, cleanup, hotkeys_factory,
+                              sources_watcher=watch_sources)
     window.perform(controller.drop_blank_drafts)  # left by older versions or a crash
     instance.on_command = lambda cmd: run_command(window, cmd)
 
