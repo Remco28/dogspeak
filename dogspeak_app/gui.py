@@ -355,7 +355,7 @@ def _make_logo_image(pixel_size):
 
 
 class ScratchpadWindow(Adw.ApplicationWindow):
-    def __init__(self, app, controller, sources_provider, cleanup=None):
+    def __init__(self, app, controller, sources_provider, cleanup=None, sources_watcher=None):
         super().__init__(application=app, title='Dogspeak',
                          default_width=DEFAULT_WINDOW_WIDTH,
                          default_height=DEFAULT_WINDOW_HEIGHT)
@@ -530,14 +530,39 @@ class ScratchpadWindow(Adw.ApplicationWindow):
         self.render_draft(controller.draft)
         self.cleanup_view.refresh()
         self.tick_source = GLib.timeout_add(200, controller.tick)
-        # pw-dump may block; discovery cannot stall the editor or model events.
+        # Microphones come and go: list them now, and again when PipeWire says they changed.
+        self._sources_provider = sources_provider
+        self._listing = self._list_again = False
+        self._stop_watching = (sources_watcher(lambda: GLib.idle_add(self.refresh_sources))
+                               if sources_watcher else None)
+        self.refresh_sources()
+
+    def refresh_sources(self):
+        """List the microphones again, off the main loop (pw-dump may block)."""
+        if self.closing or self.controller.closed:
+            return False
+        if self._listing:  # one listing at a time; repeat once it is done
+            self._list_again = True
+            return False
+        self._listing, self._list_again = True, False
+        provider = self._sources_provider
+
         def discover():
             try:
-                sources = sources_provider()
+                sources = provider()
             except Exception:
-                sources = []
-            GLib.idle_add(self._set_sources, sources)
-        controller.spawn(discover)
+                sources = None  # keep the list as it is
+            GLib.idle_add(self._sources_listed, sources)
+        self.controller.spawn(discover)
+        return False
+
+    def _sources_listed(self, sources):
+        self._listing = False
+        if sources is not None:
+            self._set_sources(sources)
+        if self._list_again:
+            self.refresh_sources()
+        return False
 
     def _load_css(self):
         dark = Adw.StyleManager.get_default().get_dark()
@@ -630,16 +655,26 @@ class ScratchpadWindow(Adw.ApplicationWindow):
         self._show_cursor()
 
     def _set_sources(self, sources):
+        """Show the microphones as they are now. The chosen one stays chosen while it is
+        unplugged (recording falls back to the system default) and is picked again when
+        it comes back; only the person's own pick is saved."""
         if self.closing:
             return False
-        self.sources = [None] + [source['name'] for source in sources]
+        names = [None] + [source['name'] for source in sources]
         labels = ['System default'] + [source['description'] for source in sources]
-        selected = self.sources.index(self.controller.source) if self.controller.source in self.sources else 0
+        source = self.controller.source
+        wanted = names.index(source) if source in names else 0
         self.updating_sources = True
-        self.microphone.set_model(Gtk.StringList.new(labels))
-        self.microphone.set_selected(selected)
+        if names != self.sources or labels != getattr(self, '_source_labels', None):
+            self.sources, self._source_labels = names, labels
+            self.microphone.set_model(Gtk.StringList.new(labels))
+        if self.microphone.get_selected() != wanted:
+            self.microphone.set_selected(wanted)
         self.updating_sources = False
-        self._microphone_changed()
+        unplugged = source and source not in names
+        self.microphone.set_tooltip_text(
+            'Microphone: System default (the chosen microphone is unplugged)' if unplugged
+            else 'Microphone')
         return False
 
     def _microphone_changed(self, *_):
@@ -648,6 +683,7 @@ class ScratchpadWindow(Adw.ApplicationWindow):
         index = self.microphone.get_selected()
         if index < len(self.sources):
             self.controller.source = self.sources[index]
+            self.microphone.set_tooltip_text('Microphone')
             self.perform(lambda: self.controller.store.set_setting(
                 'microphone', self.controller.source or ''))
 
@@ -1069,6 +1105,9 @@ class ScratchpadWindow(Adw.ApplicationWindow):
         # and the app holds itself open for the hidden window.
         app = self.get_application()
         self._destroy_overlay()
+        if self._stop_watching is not None:
+            self._stop_watching()
+            self._stop_watching = None
         self.destroy()
         if app is not None:
             app.quit()
@@ -1369,13 +1408,14 @@ class DogspeakApplication(Adw.Application):
 
     def _ensure_window(self):
         if self.window is None:
-            sources = self.sources_provider
+            sources, watcher = self.sources_provider, None
             if sources is None:
-                from .audio import list_sources
-                sources = list_sources
+                from .audio import list_sources, watch_sources
+                sources, watcher = list_sources, watch_sources
             controller = self.controller_factory()
             cleanup = self.cleanup_factory(controller) if self.cleanup_factory else None
-            self.window = ScratchpadWindow(self, controller, sources, cleanup)
+            self.window = ScratchpadWindow(self, controller, sources, cleanup,
+                                           sources_watcher=watcher)
         return self.window
 
     def do_activate(self):

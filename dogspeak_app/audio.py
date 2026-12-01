@@ -5,6 +5,7 @@ import json
 import signal
 import struct
 import subprocess
+import threading
 
 
 def _finalized_wav(path):
@@ -131,3 +132,47 @@ def list_sources():
             sources.append({"name": name, "description": props.get("node.description")
                             or props.get("node.nick") or name})
     return sources
+
+
+def watch_sources(on_change, popen=subprocess.Popen, quiet=1.0):
+    """Call on_change() from a background thread soon after PipeWire's devices change,
+    such as a microphone being plugged in. pw-dump --monitor prints the graph once, then
+    only what changes, so a quiet system costs nothing. Returns stop(); if pw-dump is
+    missing, returns a stop() that does nothing."""
+    try:
+        process = popen(["pw-dump", "--monitor", "--no-colors"], stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    except OSError:
+        return lambda: None
+    timer = [None]
+    lock = threading.Lock()
+
+    def settle():  # one call per burst of changes, once it has been quiet for a moment
+        with lock:
+            if timer[0] is not None:
+                timer[0].cancel()
+            timer[0] = threading.Timer(quiet, on_change)
+            timer[0].daemon = True
+            timer[0].start()
+
+    def read():
+        stream = process.stdout
+        try:
+            while stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536):
+                settle()
+        except (OSError, ValueError):
+            pass
+
+    threading.Thread(target=read, name="dogspeak-source-watch", daemon=True).start()
+
+    def stop():
+        with lock:
+            if timer[0] is not None:
+                timer[0].cancel()
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+    return stop

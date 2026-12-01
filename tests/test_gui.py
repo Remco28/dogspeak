@@ -1155,7 +1155,30 @@ class GtkTests(unittest.TestCase):
         self.window._set_sources([{'name': 'mic.test', 'description': 'Test microphone'}])
         self.assertEqual(self.window.microphone.get_selected(), 1)
         self.assertEqual(self.controller.source, 'mic.test')
+
+    def test_an_unplugged_microphone_stays_chosen_and_comes_back(self):
+        mic = {'name': 'mic.test', 'description': 'Test microphone'}
+        usb = {'name': 'mic.usb', 'description': 'USB microphone'}
+        self.window.microphone.set_selected(1)  # the person picks it
         self.assertEqual(self.store.get_setting('microphone'), 'mic.test')
+        self.window._set_sources([usb])  # unplugged
+        self.assertEqual(self.window.microphone.get_selected(), 0)
+        self.assertEqual(self.controller.source, 'mic.test')
+        self.assertEqual(self.store.get_setting('microphone'), 'mic.test')
+        self.assertIn('unplugged', self.window.microphone.get_tooltip_text())
+        self.window._set_sources([usb, mic])  # plugged back in
+        self.assertEqual(self.window.microphone.get_selected(), 2)
+        self.assertEqual(self.controller.source, 'mic.test')
+
+    def test_a_device_change_lists_the_microphones_again(self):
+        listed = [[{'name': 'mic.test', 'description': 'Test microphone'}]]
+        self.window._sources_provider = lambda: listed[0]
+        listed[0] = listed[0] + [{'name': 'mic.usb', 'description': 'USB microphone'}]
+        self.window.refresh_sources()
+        context = self.gui.GLib.MainContext.default()
+        while context.pending():
+            context.iteration(False)
+        self.assertEqual(self.window.sources, [None, 'mic.test', 'mic.usb'])
 
     def test_background_events_and_slow_stop_do_not_block_gtk(self):
         c = self.controller

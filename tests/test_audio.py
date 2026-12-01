@@ -211,3 +211,48 @@ class SourcesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchSourcesTests(unittest.TestCase):
+    def watch(self, chunks, quiet=0.05):
+        import io
+        import threading
+        from dogspeak_app import audio
+        changed = threading.Event()
+        commands = []
+
+        class Process:
+            def __init__(self, command, **_kwargs):
+                commands.append(command)
+                self.stdout = io.BufferedReader(io.BytesIO(b"".join(chunks)))
+                self.terminated = False
+
+            def poll(self):
+                return 0 if self.terminated else None
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                return 0
+        stop = audio.watch_sources(changed.set, popen=Process, quiet=quiet)
+        return changed, commands, stop
+
+    def test_a_pipewire_change_calls_back_once_it_is_quiet(self):
+        changed, commands, stop = self.watch([b'[{"id": 50, "type": "PipeWire:Interface:Node"}]\n'])
+        self.assertEqual(commands, [["pw-dump", "--monitor", "--no-colors"]])
+        self.assertTrue(changed.wait(2))
+        stop()
+
+    def test_nothing_printed_means_no_call(self):
+        changed, _commands, stop = self.watch([])
+        self.assertFalse(changed.wait(0.2))
+        stop()
+
+    def test_missing_pw_dump_is_not_an_error(self):
+        from dogspeak_app import audio
+
+        def missing(*_args, **_kwargs):
+            raise FileNotFoundError("pw-dump")
+        stop = audio.watch_sources(lambda: None, popen=missing)
+        stop()
