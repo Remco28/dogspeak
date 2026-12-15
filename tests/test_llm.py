@@ -125,6 +125,40 @@ class ClientTests(unittest.TestCase):
             client.test()
         self.assertFalse(any('completions' in path for _m, path, _a, _b in FakeProvider.seen))
 
+    def test_other_providers_get_no_reasoning_effort(self):
+        FakeProvider.routes['/v1/chat/completions'] = (200, completion('{"text": "A", "suggestions": []}'))
+        self.client().clean_up('text')
+        self.assertNotIn('reasoning_effort', FakeProvider.seen[-1][3])
+
+    def test_gemini_asks_for_low_reasoning_and_accepts_prefixed_model_ids(self):
+        seen = []
+
+        class Reply:
+            def __init__(self, payload):
+                self.data = json.dumps(payload).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return self.data
+
+        def opener(request, timeout):
+            seen.append((request.full_url, request.data and json.loads(request.data)))
+            if request.full_url.endswith('/models'):
+                return Reply({'data': [{'id': 'models/gemini-4-hydrogen'}]})
+            return Reply(completion('{"text": "A", "suggestions": []}'))
+
+        client = llm.Client(llm.GEMINI_URL + '/', 'key', llm.DEFAULT_MODELS[llm.GEMINI_URL], opener=opener)
+        self.assertEqual(client.clean_up('text'), ('A', []))
+        url, body = seen[-1]
+        self.assertEqual(url, llm.GEMINI_URL + '/chat/completions')
+        self.assertEqual((body['model'], body['reasoning_effort']), ('gemini-4-hydrogen', 'low'))
+        self.assertEqual(client.test(), ['Key accepted', 'Model found: gemini-4-hydrogen'])
+
     def test_known_provider_names(self):
         self.assertEqual(llm.provider_name('https://openrouter.ai/api/v1/'), 'OpenRouter')
         self.assertEqual(llm.provider_name('https://llm.example.com/v1'), 'llm.example.com')
