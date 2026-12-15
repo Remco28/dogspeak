@@ -18,13 +18,14 @@ MAX_SUGGESTIONS = 5
 from .paths import ROOT, no_window_flags, venv_python
 
 CLAUDE_URL = "https://api.anthropic.com"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 # (name, base URL, needs an API key). The first is the default.
 PROVIDERS = [
     ("OpenRouter", "https://openrouter.ai/api/v1", True),
     ("Claude (Anthropic)", CLAUDE_URL, True),
     ("OpenAI", "https://api.openai.com/v1", True),
-    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", True),
+    ("Google Gemini", GEMINI_URL, True),
     ("Groq", "https://api.groq.com/openai/v1", True),
     ("DeepSeek", "https://api.deepseek.com/v1", True),
     ("Ollama on this computer", "http://localhost:11434/v1", False),
@@ -32,7 +33,12 @@ PROVIDERS = [
 ]
 
 # Filled in when a provider is picked and the model field doesn't suit it.
-DEFAULT_MODELS = {CLAUDE_URL: "claude-opus-5-5"}
+DEFAULT_MODELS = {CLAUDE_URL: "claude-opus-5-5", GEMINI_URL: "gemini-4-hydrogen"}
+
+# Extra request fields for one provider. Gemini 4 thinks at "high" unless told
+# otherwise; a rewrite needs little deliberation, and low keeps the wait short
+# (as Claude's helper does). Other providers may reject the field, so only here.
+REQUEST_EXTRAS = {GEMINI_URL: {"reasoning_effort": "low"}}
 
 GENERAL_PURPOSE = (
     "General purpose. Keep the original form (paragraphs stay paragraphs); "
@@ -175,6 +181,7 @@ class Client:
         reply = self._request("/chat/completions", {
             "model": self.model,
             "messages": build_messages(text, purpose),
+            **REQUEST_EXTRAS.get(self.base_url, {}),
         })
         try:
             content = reply["choices"][0]["message"]["content"]
@@ -203,7 +210,8 @@ class Client:
         ids = {m.get("id") for m in models if isinstance(m, dict)}
         if not self.model:
             lines.append("No model set yet")
-        elif self.model in ids or f"{self.model}:latest" in ids:  # Ollama tags
+        elif ids & {self.model, f"{self.model}:latest",  # Ollama tags
+                    f"models/{self.model}"}:  # Gemini may list ids as models/<name>
             lines.append(f"Model found: {self.model}")
         else:
             raise LLMError(f"Connected, but {self.name} has no model called “{self.model}”")

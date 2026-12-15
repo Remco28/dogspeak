@@ -135,7 +135,8 @@ Press **Clean up** (**Ctrl+Shift+L**) and the draft is rewritten: repeated point
 |---|---|---|
 | OpenRouter (default) | [openrouter.ai](https://openrouter.ai/keys), one key for many models | see [openrouter.ai/models](https://openrouter.ai/models) |
 | Claude (Anthropic) | [platform.claude.com](https://platform.claude.com) | `claude-opus-5-5`, or `claude-haiku-5-5` for much lower cost |
-| OpenAI, Google Gemini, Groq, DeepSeek | the provider's console | the provider's model list |
+| Google Gemini | [aistudio.google.com](https://aistudio.google.com/apikey) (has a free tier) | `gemini-4-hydrogen` |
+| OpenAI, Groq, DeepSeek | the provider's console | the provider's model list |
 | Ollama on this computer | no key needed | any model you've pulled |
 | Anything OpenAI-compatible | choose *Custom* and enter its address | |
 
